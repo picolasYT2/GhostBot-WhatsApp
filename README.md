@@ -1,4 +1,4 @@
-# Ghost Bot Android 0.8.0 por Picolas
+# Ghost Bot Android 0.9.0 por Picolas
 
 Integración de Ghost-BOT-BETA, revisión 5b5cdaa, con Baileys 7.1.1. APK para Android ARM64. Los comandos .menu y .menu2 abren las categorías con un botón de WhatsApp. El menú muestra la foto del perfil con un logo local disponible como respaldo. El menú envía la lista en un mensaje normal y ofrece los botones en un mensaje adicional. El comando .as crea stickers con audio.
 
@@ -31,8 +31,9 @@ Paquete Android `yt.picolas.ghost.androidapp`. Se instala en paralelo a Ghost Bo
 | `.gptoss` | GPT-OSS 120B |
 | `.gemma` | Gemma 4 31B |
 
-El bot consulta el catálogo del servidor antes de usar el modelo solicitado. Desde **Opciones de IA → Conectar DuckAPI**, guardá una vez la URL HTTPS de un servidor [DuckAPI](https://github.com/hirotomasato/duckapi). Si el servidor exige una clave, agregala ahí mismo. Los usuarios que escriben por WhatsApp pueden usar los comandos de inmediato sin cookies ni cuentas propias. El servidor ejecuta DuckAPI con Chrome y Playwright según las instrucciones del repositorio. Configurá `DUCKAI_NEW_CHAT=1` en DuckAPI para iniciar un chat independiente por consulta. En una instalación Node de Ghost Bot se pueden usar `DUCKAPI_URL` y `DUCKAPI_KEY`.
-**Panel → Opciones de IA** muestra el resultado, la demora y la fecha de la última prueba de cada proveedor. Los botones **Probar** y **Probar todas** envían un mensaje fijo y funcionan con el bot detenido.
+En Android, Ghost Bot Panel abre Duck.ai con el WebView del sistema y pasa las consultas al bot mediante archivos temporales privados en el dispositivo. Cada consulta empieza en un chat nuevo y el bot verifica el modelo elegido antes de devolver la respuesta. Encendé el bot y usá cualquiera de los seis comandos. Duck.ai requiere conexión a Internet. Si muestra un aviso, revisalo desde **Opciones de IA → Abrir Duck.ai**.
+
+**Panel → Opciones de IA** muestra el resultado, la demora y la fecha de la última prueba de cada proveedor. Para probar los modelos de Duck.ai, el bot tiene que estar encendido.
 
 ### Ghost Agent
 
@@ -64,16 +65,16 @@ Las reglas, los mensajes de bienvenida y despedida, el ajuste antilink y los pun
 
 ## Actualizaciones del motor
 
-Instalá el APK 0.8.0 una vez. Cada vez que arrancás el bot, la app comprueba el paquete de actualización en `picolasYT2/GhostBot-WhatsApp`, rama `main`, ruta `updates/latest.json`. Verifica la firma del mantenedor y usa la revisión más nueva compatible. Sin red, usa la revisión verificada que ya tiene o el motor incluido en el APK. El estado de WhatsApp y la configuración siguen en los directorios privados de la app.
+Instalá el APK 0.9.0 una vez. Cada vez que arrancás el bot, la app comprueba el paquete de actualización en `picolasYT2/GhostBot-WhatsApp`, rama `main`, ruta `updates/latest-android-21.json`. Verifica la firma del mantenedor y usa la revisión más nueva compatible. Sin red, usa la revisión verificada que ya tiene o el motor incluido en el APK. El estado de WhatsApp y la configuración siguen en los directorios privados de la app.
 
 Para publicar una actualización, incrementá el número de revisión y generá un paquete firmado con la misma clave que firma el APK. El certificado público va en `bot/update/public.pem` y la clave privada se usa localmente.
 
 ```bash
 openssl pkcs12 -in /ruta/firma.p12 -nocerts -noenc \
-  | node scripts/make-update.mjs 21
+  | node scripts/make-update.mjs 22
 ```
 
-Publicá el código y `updates/latest.json` en `main`. Los cambios a Android, al mecanismo de actualización o a las dependencias nativas se distribuyen con otro APK.
+Publicá el código y `updates/latest-android-21.json` en `main`. Los cambios a Android, al mecanismo de actualización o a las dependencias nativas se distribuyen con otro APK.
 
 ## Compilar
 
@@ -90,15 +91,6 @@ Desde la versión 0.7.4, `.code` espera el primer QR de Baileys y después solic
 
 `.ytmp4` y `.ytmp3` usan el servicio de conversión de [YtMP4](https://ytmp4.co.za/es). Aceptan un enlace o un nombre de YouTube. Ghost Bot verifica el archivo recibido y prepara video H.264 con audio AAC para WhatsApp si hace falta.
 
-## Desplegar DuckAPI para Ghost Bot
+## DuckAPI en instalaciones de escritorio
 
-El contenedor en `deploy/duckapi` incluye Chrome y una revisión fijada de DuckAPI.
-En Render se puede crear un servicio Docker con `deploy/duckapi` como directorio raíz
-y `/health` como ruta de salud. El servicio usa el puerto que define `PORT` y
-abre un chat independiente para cada consulta.
-
-Antes de distribuir el APK con DuckAPI integrado, verificá en el servicio
-`GET /v1/models` y una consulta de prueba por modelo. El catálogo lo define Duck.ai.
-Si una revisión solo anuncia Haiku 4.5 o GPT-5.6 Luna, Ghost Bot no los presenta
-como Haiku 5.5 o GPT-6 Luna. Para habilitar el acceso automático, la URL pública
-del servicio debe incorporarse a una actualización firmada del motor.
+El contenedor opcional en `deploy/duckapi` se puede usar con instalaciones Node de escritorio. Configurá `DUCKAPI_URL` y, si corresponde, `DUCKAPI_KEY`. Android usa su WebView integrado.

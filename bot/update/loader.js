@@ -3,9 +3,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { readHttpText } from "../utils/readHttpText.js";
 
-export const updateAddress = "https://raw.githubusercontent.com/picolasYT2/GhostBot-WhatsApp/main/updates/latest.json";
-export const baseVersion = 19;
-export const runtime = "ghost-android-19";
+export const updateAddress = "https://raw.githubusercontent.com/picolasYT2/GhostBot-WhatsApp/main/updates/latest-android-21.json";
+export const baseVersion = 21;
+export const runtime = "ghost-android-21";
 export const maxBundleBytes = 4 * 1024 * 1024;
 export const updatePath = /^(?:index\.js|config\.js|package\.json|(?:plugins|utils)\/[a-zA-Z0-9_.-]+\.js|assets\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)$/;
 

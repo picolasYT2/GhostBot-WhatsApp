@@ -1,4 +1,4 @@
-import fs from "node:fs";
+import { askDuckLocal } from "./duckLocal.js";
 import { AiProviderError, answerFromProxy } from "./configuredAi.js";
 import { readHttpText } from "./readHttpText.js";
 
@@ -10,17 +10,6 @@ export const duckModels = {
   gptoss: { name: "GPT-OSS 120B", ids: ["tinfoil/gpt-oss-120b", "openai/gpt-oss-120b"] },
   gemma: { name: "Gemma 4 31B", ids: ["tinfoil/gemma4-31b", "google/gemma-4-31b"] }
 };
-
-function settings() {
-  if (process.env.DUCKAPI_URL) return { url: process.env.DUCKAPI_URL, key: process.env.DUCKAPI_KEY };
-  if (!process.env.GHOST_DUCKAPI_CONFIG) return {};
-  try {
-    return JSON.parse(fs.readFileSync(process.env.GHOST_DUCKAPI_CONFIG, "utf8")) || {};
-  } catch (error) {
-    if (error.code === "ENOENT") return {};
-    throw new AiProviderError("No se pudo leer la configuración de DuckAPI.");
-  }
-}
 
 function apiBase(value) {
   try {
@@ -67,8 +56,10 @@ async function getModels(base, key, timeout) {
 
 export async function askDuck(id, question, { timeout = 50_000, maxTokens } = {}) {
   const model = duckModels[id];
-  const { url, key } = settings();
-  if (!url) throw new AiProviderError("DuckAPI todavía no está conectado. Abrí Opciones de IA en Ghost Bot.");
+  if (Object.hasOwn(process.env, "GHOST_DUCK_LOCAL")) return askDuckLocal(model, question, timeout);
+  const url = process.env.DUCKAPI_URL;
+  const key = process.env.DUCKAPI_KEY;
+  if (!url) throw new AiProviderError("DuckAPI no está configurado en esta ejecución de escritorio.");
   const base = apiBase(url);
   const started = Date.now();
   const selected = findModel(await getModels(base, key, timeout), model);

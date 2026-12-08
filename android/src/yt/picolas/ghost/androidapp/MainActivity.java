@@ -68,6 +68,7 @@ public final class MainActivity extends Activity {
     private static final String[] AI_NAMES = {"Gemini", "ChatGPT", "DeepSeek", "NVIDIA Nemotron", "Claude Haiku 5.5",
         "GPT-6 Luna", "GPT-5.4 mini", "Mistral Small 4", "GPT-OSS 120B", "Gemma 4 31B"};
     private static final ExecutorService AI_TESTS = Executors.newFixedThreadPool(2);
+    private static final ExecutorService DUCK_TESTS = Executors.newSingleThreadExecutor();
     private static final Set<String> AI_TESTING = ConcurrentHashMap.newKeySet();
     private final Map<String, TextView> aiStates = new LinkedHashMap<>();
     private final Map<String, View> aiButtons = new LinkedHashMap<>();
@@ -418,7 +419,7 @@ public final class MainActivity extends Activity {
         rows.setPadding(dp(20), 0, dp(20), dp(12));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(rows);
-        add(rows, button("Conectar DuckAPI", false, this::askDuckApi), 10);
+        add(rows, button("Abrir Duck.ai", false, this::openDuckAi), 10);
         for (int index = 0; index < AI_IDS.length; index++) {
             String provider = AI_IDS[index];
             LinearLayout row = new LinearLayout(this);
@@ -449,63 +450,30 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
-    private void askDuckApi() {
-        File config = BotService.duckApiConfig(this);
-        JSONObject saved = json(config);
-        EditText address = new EditText(this);
-        address.setSingleLine(true);
-        address.setHint("https://duckapi.ejemplo.com");
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setText(saved.optString("url"));
-        EditText accessKey = new EditText(this);
-        accessKey.setSingleLine(true);
-        accessKey.setHint("Clave del servidor (opcional)");
-        accessKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        accessKey.setText(saved.optString("key"));
-        LinearLayout fields = stack();
-        fields.setPadding(dp(20), 0, dp(20), dp(12));
-        fields.addView(address);
-        fields.addView(accessKey);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Conectar DuckAPI")
-            .setMessage("Usá la URL HTTPS del servidor DuckAPI. Los seis modelos comparten esta conexión.")
-            .setView(fields).setNegativeButton("Cancelar", null).setPositiveButton("Guardar", null).create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            String url = address.getText().toString().trim();
-            String key = accessKey.getText().toString().trim();
-            try {
-                java.net.URI parsed = java.net.URI.create(url);
-                if (url.length() > 512 || !"https".equalsIgnoreCase(parsed.getScheme()) || parsed.getHost() == null
-                        || parsed.getUserInfo() != null || parsed.getRawQuery() != null || parsed.getRawFragment() != null) {
-                    throw new IllegalArgumentException();
+    private void openDuckAi() {
+        try {
+            android.webkit.WebView page = DuckLocal.createWebView(this);
+            AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Duck.ai en el celular")
+                .setView(page).setPositiveButton("Cerrar", null).create();
+            dialog.setOnDismissListener(ignored -> {
+                if (page.getParent() instanceof android.view.ViewGroup) {
+                    ((android.view.ViewGroup) page.getParent()).removeView(page);
                 }
-            } catch (IllegalArgumentException error) {
-                address.setError("Ingresá una URL HTTPS válida");
-                return;
-            }
-            if (key.length() > 512 || !key.matches("[!-~]*")) {
-                accessKey.setError("Ingresá una clave válida");
-                return;
-            }
-            android.util.AtomicFile target = new android.util.AtomicFile(config);
-            java.io.FileOutputStream output = null;
-            try {
-                byte[] contents = new JSONObject().put("url", url).put("key", key).toString().getBytes(StandardCharsets.UTF_8);
-                output = target.startWrite();
-                output.write(contents);
-                target.finishWrite(output);
-                dialog.dismiss();
-            } catch (Exception error) {
-                if (output != null) target.failWrite(output);
-                address.setError("No se pudo guardar DuckAPI");
-            }
-        }));
-        dialog.show();
+                page.destroy();
+            });
+            dialog.show();
+            dialog.getWindow().setLayout(-1, Math.round(getResources().getDisplayMetrics().heightPixels * 0.84f));
+            DuckLocal.open(page);
+        } catch (Exception error) {
+            Toast.makeText(this, "No se pudo abrir Duck.ai.", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void startAiTest(String provider) {
         if (!AI_TESTING.add(provider)) return;
         android.content.Context app = getApplicationContext();
-        AI_TESTS.execute(() -> {
+        ExecutorService executor = Arrays.asList(AI_IDS).indexOf(provider) >= 4 ? DUCK_TESTS : AI_TESTS;
+        executor.execute(() -> {
             JSONObject result;
             try {
                 result = BotService.runAiProbe(app, provider);
@@ -576,7 +544,7 @@ public final class MainActivity extends Activity {
     private void updateDashboard(boolean active) {
         File work = BotService.workDirectory(this);
         JSONObject plan = json(new File(work, "channel-plan.json"));
-        aiDetail.setText("Consultá el estado de los modelos o conectá un servidor DuckAPI.");
+        aiDetail.setText("Duck.ai se ejecuta en este celular mientras Ghost Bot está activo.");
         JSONObject channel = json(new File(work, "channel-state.json"));
         boolean enabled = plan.optBoolean("enabled");
         boolean currentChannel = enabled && plan.optString("revision").equals(channel.optString("revision"));

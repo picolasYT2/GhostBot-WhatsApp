@@ -2,7 +2,7 @@ import { sign } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { baseVersion, maxBundleBytes, runtime, updatePath, verifyUpdate } from "../bot/update/loader.js";
+import { baseVersion, maxBundleBytes, runtime, updateAddress, updatePath, verifyUpdate } from "../bot/update/loader.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const bot = path.join(root, "bot");
@@ -34,5 +34,5 @@ if (Buffer.byteLength(contents) > maxBundleBytes) throw new Error("Bundle demasi
 verifyUpdate(contents, await fs.readFile(path.join(bot, "update", "public.pem")), packageJson);
 const directory = path.join(root, "updates");
 await fs.mkdir(directory, { recursive: true });
-await fs.writeFile(path.join(directory, "latest.json"), contents);
+await fs.writeFile(path.join(directory, new URL(updateAddress).pathname.split("/").at(-1)), contents);
 console.log("Bundle firmado, revisión " + version);

@@ -42,17 +42,14 @@ public final class BotService extends Service {
     private volatile boolean closing;
     private volatile int generation;
     private Thread worker;
+    private static volatile DuckLocal localDuck;
 
     static File botDirectory(Context context) {
-        return new File(context.getFilesDir(), "bot-v19");
+        return new File(context.getFilesDir(), "bot-v21");
     }
 
     static File workDirectory(Context context) {
         return new File(context.getFilesDir(), "workspace");
-    }
-
-    static File duckApiConfig(Context context) {
-        return new File(context.getNoBackupFilesDir(), "duckapi.json");
     }
 
     static synchronized String readLog() { return String.join("\n", LOG); }
@@ -89,6 +86,8 @@ public final class BotService extends Service {
         closing = false;
         localStatus = "starting";
         localError = "";
+        try { localDuck = new DuckLocal(this); }
+        catch (Exception error) { log("Duck.ai local no se pudo iniciar."); }
         String phone = intent.getStringExtra("phone");
         String mode = intent.getStringExtra("mode");
         int token = ++generation;
@@ -160,7 +159,8 @@ public final class BotService extends Service {
         env.put("NODE_EXTRA_CA_CERTS", new File(bot, "native/ca.pem").getAbsolutePath());
         env.put("SSL_CERT_FILE", new File(bot, "native/ca.pem").getAbsolutePath());
         env.put("GHOST_ANDROID_STATE", work.getAbsolutePath());
-        env.put("GHOST_DUCKAPI_CONFIG", duckApiConfig(context).getAbsolutePath());
+        DuckLocal duck = localDuck;
+        env.put("GHOST_DUCK_LOCAL", duck != null ? duck.directory() : "");
         env.put("GHOST_FFMPEG", new File(nativeLibs, "libghost_ffmpeg.so").getAbsolutePath());
         env.put("GHOST_FFPROBE", new File(nativeLibs, "libghost_ffprobe.so").getAbsolutePath());
         env.put("GHOST_WEBPMUX", new File(nativeLibs, "libghost_webpmux.so").getAbsolutePath());
@@ -218,6 +218,9 @@ public final class BotService extends Service {
     @Override public void onDestroy() {
         closing = true;
         generation++;
+        DuckLocal duck = localDuck;
+        localDuck = null;
+        if (duck != null) duck.close();
         if (child != null) child.destroyForcibly();
         if (worker != null) worker.interrupt();
         running = false;
