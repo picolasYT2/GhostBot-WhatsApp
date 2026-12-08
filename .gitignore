@@ -1,0 +1,15 @@
+/build/
+/bot/node_modules/
+/*.apk
+/*.idsig
+*.p12
+*.jks
+*.key
+.env
+.env.*
+node_modules/
+sessions/
+auth/
+workspace/
+cache/
+duckapi.json

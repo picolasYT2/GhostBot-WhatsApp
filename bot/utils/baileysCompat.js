@@ -1,0 +1,680 @@
+import { handleAgentMessage } from "./agentChat.js";
+import { checkGroupLinks, greetGroupMembers } from "./groupFeatures.js";
+import { notifyAway, timerSession } from "./chatFeatures.js";
+import { getMenuPollMessage, handleMenuPollUpdates } from "./menuPoll.js";
+import { trackMessage } from "./androidStats.js";
+import fs from "fs";
+import path from "path";
+import makeWASocket, {
+  Browsers,
+  DisconnectReason,
+  downloadMediaMessage,
+  fetchLatestBaileysVersion,
+  getContentType,
+  isJidGroup,
+  isLidUser,
+  isPnUser,
+  jidNormalizedUser,
+  makeCacheableSignalKeyStore,
+  normalizeMessageContent,
+  proto,
+  useMultiFileAuthState
+} from "@whiskeysockets/baileys";
+import qrcode from "qrcode-terminal";
+import pino from "pino";
+import { Boom } from "@hapi/boom";
+import config from "../config.js";
+import { logError, logInfo, logStep, logSuccess, logWarn } from "./logger.js";
+import { detectRuntime, resolveAuthPath } from "./runtime.js";
+import { publishAndroid, publishQr } from "./androidStatus.js";
+import { patchBotState } from "./appState.js";
+
+const logger = pino({ level: "silent" });
+const messageStore = global.baileysMessageStore || (global.baileysMessageStore = new Map());
+
+function ensureDir(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+function cleanPhone(text = "") {
+  return text.replace(/\D/g, "");
+}
+
+function toSerializedJid(jid = "") {
+  if (!jid) return "";
+  if (jid.includes("@")) return jid;
+  return `${jid}@s.whatsapp.net`;
+}
+
+function getMessageDestination(sock, rawMessage) {
+  const { remoteJid, remoteJidAlt, fromMe } = rawMessage.key;
+  if (!fromMe || !isLidUser(remoteJid)) return remoteJid;
+
+  const { user, authState } = sock;
+  const me = authState?.creds?.me;
+  const localIds = [user?.id, user?.lid, me?.id, me?.lid].map(jidNormalizedUser);
+  const ownPhone = localIds.find(isPnUser);
+  if (!ownPhone) return remoteJid;
+
+  // fromMe identifies the sender, including commands typed to other contacts.
+  // Only a destination proven to be the account's self-chat can use its PN.
+  const alternate = jidNormalizedUser(remoteJidAlt);
+  if (alternate && !localIds.includes(alternate)) return remoteJid;
+  const ownLids = localIds.filter(isLidUser);
+  const self = ownLids.length
+    ? ownLids.includes(jidNormalizedUser(remoteJid))
+    : alternate === ownPhone;
+  return self ? ownPhone : remoteJid;
+}
+
+function getTextFromMessageContent(content) {
+  if (!content) return "";
+
+  // Al pulsar un boton o una fila, WhatsApp puede enviar el ID de la opcion
+  // en vez del texto visible. El ID contiene el comando que debe ejecutar el bot.
+  const nativeFlow = content.interactiveResponseMessage?.nativeFlowResponseMessage;
+  let nativeFlowParams = {};
+  if (nativeFlow?.paramsJson) {
+    try {
+      nativeFlowParams = JSON.parse(nativeFlow.paramsJson) || {};
+    } catch {
+      // Algunas versiones de cliente usan un formato distinto.
+    }
+  }
+
+  return (
+    content.conversation ||
+    content.extendedTextMessage?.text ||
+    content.imageMessage?.caption ||
+    content.videoMessage?.caption ||
+    content.documentMessage?.caption ||
+    content.buttonsResponseMessage?.selectedButtonId ||
+    content.buttonsResponseMessage?.selectedDisplayText ||
+    content.listResponseMessage?.singleSelectReply?.selectedRowId ||
+    content.listResponseMessage?.selectedRowId ||
+    content.listResponseMessage?.title ||
+    content.templateButtonReplyMessage?.selectedId ||
+    content.templateButtonReplyMessage?.selectedDisplayText ||
+    nativeFlowParams.id ||
+    nativeFlowParams.selectedId ||
+    nativeFlowParams.selectedRowId ||
+    nativeFlowParams.selected_row_id ||
+    nativeFlowParams.row_id ||
+    nativeFlowParams.button_id ||
+    content.interactiveResponseMessage?.body?.text ||
+    ""
+  );
+}
+
+function getMentionedIds(rawMessage) {
+  const normalized = normalizeMessageContent(rawMessage.message) || rawMessage.message || {};
+  const contentType = getContentType(normalized);
+  const content = contentType ? normalized[contentType] : normalized;
+  return content?.contextInfo?.mentionedJid || [];
+}
+
+function getQuotedKey(rawMessage) {
+  const normalized = normalizeMessageContent(rawMessage.message) || rawMessage.message || {};
+  const contentType = getContentType(normalized);
+  const content = contentType ? normalized[contentType] : normalized;
+  const contextInfo = content?.contextInfo;
+
+  if (!contextInfo?.stanzaId) return null;
+
+  return {
+    id: contextInfo.stanzaId,
+    remoteJid: rawMessage.key.remoteJid,
+    participant: contextInfo.participant || contextInfo.remoteJid || rawMessage.key.remoteJid
+  };
+}
+
+function isViewOnceContent(messageContent) {
+  const normalized = normalizeMessageContent(messageContent) || messageContent || {};
+  return Boolean(
+    messageContent?.viewOnceMessage || messageContent?.viewOnceMessageV2 ||
+    messageContent?.viewOnceMessageV2Extension ||
+    normalized.viewOnceMessage ||
+      normalized.viewOnceMessageV2 ||
+      normalized.viewOnceMessageV2Extension
+  );
+}
+
+function getMediaNode(normalized) {
+  const mediaTypes = [
+    "imageMessage",
+    "videoMessage",
+    "audioMessage",
+    "documentMessage",
+    "stickerMessage"
+  ];
+
+  const contentType = getContentType(normalized);
+  if (contentType && mediaTypes.includes(contentType)) {
+    return {
+      type: contentType,
+      node: normalized[contentType]
+    };
+  }
+
+  for (const type of mediaTypes) {
+    if (normalized?.[type]) {
+      return {
+        type,
+        node: normalized[type]
+      };
+    }
+  }
+
+  return null;
+}
+
+function mimeToMessageKind(mimetype = "", options = {}) {
+  if (options.sendMediaAsSticker || mimetype.includes("webp")) return "sticker";
+  if (mimetype.startsWith("image/")) return "image";
+  if (mimetype.startsWith("video/")) return "video";
+  if (mimetype.startsWith("audio/")) return "audio";
+  return "document";
+}
+
+export class CompatMessageMedia {
+  constructor(mimetype, data, filename = "") {
+    this.mimetype = mimetype;
+    this.data = data;
+    this.filename = filename;
+  }
+
+  static async fromUrl(url) {
+    const res = await fetch(url, {
+      headers: {
+        "user-agent": "Mozilla/5.0"
+      }
+    });
+
+    if (!res.ok) {
+      throw new Error(`No se pudo descargar media desde URL. HTTP ${res.status}`);
+    }
+
+    const buffer = Buffer.from(await res.arrayBuffer());
+    const mimetype = res.headers.get("content-type") || "application/octet-stream";
+    const nameFromUrl = new URL(url).pathname.split("/").filter(Boolean).pop() || "media";
+
+    return new CompatMessageMedia(mimetype, buffer.toString("base64"), nameFromUrl);
+  }
+}
+
+async function sendCompatMessage(sock, jid, content, options = {}, quoted) {
+  const mentions = options.mentions || [];
+
+  if (typeof content === "string") {
+    return await sock.sendMessage(
+      jid,
+      {
+        text: content,
+        mentions
+      },
+      quoted ? { quoted } : {}
+    );
+  }
+
+  if (content instanceof CompatMessageMedia) {
+    const buffer = Buffer.from(content.data, "base64");
+    const kind = mimeToMessageKind(content.mimetype, options);
+    const caption = options.caption;
+
+    if (kind === "sticker") {
+      return await sock.sendMessage(
+        jid,
+        {
+          sticker: buffer,
+          mimetype: "image/webp"
+        },
+        quoted ? { quoted } : {}
+      );
+    }
+
+    if (kind === "image") {
+      return await sock.sendMessage(
+        jid,
+        {
+          image: buffer,
+          caption,
+          mimetype: content.mimetype,
+          mentions
+        },
+        quoted ? { quoted } : {}
+      );
+    }
+
+    if (kind === "video") {
+      return await sock.sendMessage(
+        jid,
+        {
+          video: buffer,
+          caption,
+          mimetype: content.mimetype,
+          gifPlayback: Boolean(options.sendVideoAsGif),
+          mentions
+        },
+        quoted ? { quoted } : {}
+      );
+    }
+
+    if (kind === "audio") {
+      return await sock.sendMessage(
+        jid,
+        {
+          audio: buffer,
+          mimetype: content.mimetype,
+          fileName: content.filename,
+          ptt: Boolean(options.sendAudioAsVoice)
+        },
+        quoted ? { quoted } : {}
+      );
+    }
+
+    return await sock.sendMessage(
+      jid,
+      {
+        document: buffer,
+        mimetype: content.mimetype,
+        fileName: content.filename || "archivo",
+        caption,
+        mentions
+      },
+      quoted ? { quoted } : {}
+    );
+  }
+
+  throw new Error("Contenido no soportado por el adaptador de Baileys.");
+}
+
+async function buildChatAdapter(sock, rawMessage) {
+  const jid = rawMessage.key.remoteJid;
+  const isGroup = isJidGroup(jid);
+  const metadata = isGroup ? await sock.groupMetadata(jid) : null;
+
+  return {
+    id: {
+      _serialized: jid
+    },
+    isGroup,
+    participants: (metadata?.participants || []).map((participant) => ({
+      id: {
+        _serialized: participant.id
+      },
+      isAdmin: ["admin", "superadmin"].includes(participant.admin || "")
+    })),
+    async removeParticipants(participants) {
+      return await sock.groupParticipantsUpdate(jid, participants, "remove");
+    }
+  };
+}
+
+function resolveQuotedMessage(rawMessage) {
+  const quotedKey = getQuotedKey(rawMessage);
+  if (!quotedKey) return null;
+  const cached = messageStore.get(`${quotedKey.remoteJid}:${quotedKey.id}`);
+  if (cached) return cached;
+  const normalized = normalizeMessageContent(rawMessage.message) || rawMessage.message;
+  const context = normalized?.[getContentType(normalized)]?.contextInfo;
+  return context?.quotedMessage ? { key: quotedKey, message: context.quotedMessage } : null;
+}
+
+function buildDataShape(rawMessage, normalized, mediaInfo) {
+  const mediaNode = mediaInfo?.node;
+
+  return {
+    id: {
+      id: rawMessage.key.id,
+      _serialized: rawMessage.key.id
+    },
+    notifyName: rawMessage.pushName,
+    pushname: rawMessage.pushName,
+    filename: mediaNode?.fileName || "",
+    caption:
+      normalized?.imageMessage?.caption ||
+      normalized?.videoMessage?.caption ||
+      normalized?.documentMessage?.caption ||
+      "",
+    mimetype: mediaNode?.mimetype || "",
+    type: mediaInfo?.type || getContentType(normalized) || "conversation",
+    isViewOnce: isViewOnceContent(rawMessage.message)
+  };
+}
+
+function buildMessageAdapter(sock, rawMessage) {
+  const normalized = normalizeMessageContent(rawMessage.message) || rawMessage.message || {};
+  const mediaInfo = getMediaNode(normalized);
+
+  const adapter = {
+    raw: rawMessage,
+    key: rawMessage.key,
+    id: {
+      id: rawMessage.key.id,
+      _serialized: rawMessage.key.id
+    },
+    body: getTextFromMessageContent(normalized),
+    from: getMessageDestination(sock, rawMessage),
+    fromMe: Boolean(rawMessage.key.fromMe),
+    author: rawMessage.key.participant || rawMessage.key.remoteJid,
+    mentionedIds: getMentionedIds(rawMessage),
+    hasQuotedMsg: Boolean(getQuotedKey(rawMessage)),
+    quotedId: getQuotedKey(rawMessage)?.id,
+    hasMedia: Boolean(mediaInfo?.node),
+    type: mediaInfo?.type || getContentType(normalized) || "conversation",
+    _data: buildDataShape(rawMessage, normalized, mediaInfo),
+    async reply(content, _unused, options = {}) {
+      const destination = getMessageDestination(sock, rawMessage);
+      const quoted =
+        !rawMessage.key.fromMe && destination === rawMessage.key.remoteJid
+          ? rawMessage
+          : undefined;
+      return await sendCompatMessage(sock, destination, content, options, quoted);
+    },
+    async getQuotedMessage() {
+      const quotedRaw = resolveQuotedMessage(rawMessage);
+      if (!quotedRaw) {
+        throw new Error("No se encontro el mensaje citado en memoria.");
+      }
+
+      return buildMessageAdapter(sock, quotedRaw);
+    },
+    async downloadMedia() {
+      if (!mediaInfo?.node) return null;
+
+      const buffer = await downloadMediaMessage(
+        rawMessage,
+        "buffer",
+        {},
+        {
+          logger,
+          reuploadRequest: sock.updateMediaMessage
+        }
+      );
+
+      const filename =
+        mediaInfo.node.fileName ||
+        `${rawMessage.key.id}.${(mediaInfo.node.mimetype || "").split("/")[1] || "bin"}`;
+
+      return {
+        data: buffer.toString("base64"),
+        mimetype: mediaInfo.node.mimetype || "application/octet-stream",
+        filename,
+        filesize: buffer.length
+      };
+    },
+    async getChat() {
+      return await buildChatAdapter(sock, rawMessage);
+    }
+  };
+
+  return adapter;
+}
+
+function buildClientAdapter(sock) {
+  const adapter = {
+    sock,
+    commands: new Map(),
+    info: {
+      wid: {}
+    },
+    async sendMessage(jid, content, options = {}) {
+      if (typeof content === "string") {
+        return await sock.sendMessage(jid, {
+          text: content,
+          mentions: options.mentions || []
+        });
+      }
+
+      return await sendCompatMessage(sock, jid, content, options);
+    },
+    async logout() {
+      return await sock.logout();
+    },
+    async destroy() {
+      try {
+        sock.ws.close();
+      } catch {}
+    }
+  };
+
+  Object.defineProperty(adapter.info.wid, "_serialized", {
+    get() {
+      return sock.user?.id || "";
+    }
+  });
+
+  return adapter;
+}
+
+function getSessionFolder(baseAuthPath, clientId) {
+  return path.join(baseAuthPath, clientId);
+}
+
+function shouldReconnect(lastDisconnect) {
+  const statusCode = new Boom(lastDisconnect?.error)?.output?.statusCode;
+  return statusCode !== DisconnectReason.loggedOut;
+}
+
+export async function createBaileysRuntime() {
+  const clientId = "ghost-bot";
+  return await createBaileysSessionRuntime({
+    clientId,
+    botName: config.botName || "Ghost-Bot",
+    authPath: config.authPath,
+    isSubbot: false
+  });
+}
+
+export async function createBaileysSessionRuntime({
+  clientId,
+  botName = "Ghost-Bot",
+  authPath = config.authPath,
+  isSubbot = false,
+  expectedQrPhone
+}) {
+  const runtime = detectRuntime();
+  const authRoot = resolveAuthPath(authPath);
+  const sessionDir = getSessionFolder(authRoot, clientId);
+
+  ensureDir(authRoot);
+  ensureDir(sessionDir);
+
+  const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
+  if (isSubbot && state.creds.pairingCode && !state.creds.account) {
+    // Discard an incomplete pairing attempt while retaining the session's keys.
+    state.creds.registered = false;
+    delete state.creds.me;
+    delete state.creds.pairingCode;
+    await saveCreds();
+  }
+  const { version, isLatest } = await fetchLatestBaileysVersion();
+
+  const browser = isSubbot ? Browsers.windows("Chrome") : Browsers.ubuntu(botName);
+  const sock = makeWASocket({
+    auth: {
+      creds: state.creds,
+      keys: makeCacheableSignalKeyStore(state.keys, logger)
+    },
+    ...(isLatest ? { version } : {}),
+    ...(isSubbot ? { fireInitQueries: false, connectTimeoutMs: 20_000 } : {}),
+    logger,
+    browser,
+    markOnlineOnConnect: false,
+    getMessage: async (key) => getMenuPollMessage(sock, key),
+    printQRInTerminal: false,
+    syncFullHistory: false
+  });
+
+  // YukiBot requests its code only after Baileys emits the first QR.
+  let firstQr;
+  const pairingReady = isSubbot && !state.creds.registered
+    ? sock.waitForConnectionUpdate(update => {
+        firstQr ||= update.qr;
+        return Boolean(firstQr);
+      }, 35_000)
+    : null;
+  pairingReady?.catch(() => {});
+
+  const client = buildClientAdapter(sock);
+  client.runtime = runtime;
+  client.authPath = sessionDir;
+  client.isSubbot = isSubbot;
+
+  let qrRejected = false;
+  sock.ev.on("creds.update", async update => {
+    if (qrRejected) return;
+    if (expectedQrPhone && update.account) {
+      const linked = jidNormalizedUser(update.me?.id);
+      if (linked !== `${expectedQrPhone}@s.whatsapp.net`) {
+        qrRejected = true;
+        queueMicrotask(() => sock.end(new Boom("El QR se escaneó desde otro número o WhatsApp no mostró el número.", {
+          statusCode: DisconnectReason.loggedOut
+        })));
+        return;
+      }
+    }
+    if (isSubbot && update.account) {
+      update.registered = true;
+      state.creds.registered = true;
+    }
+    await saveCreds();
+  });
+
+  return {
+    sock,
+    client,
+    runtime,
+    authPath: sessionDir,
+    MessageMedia: CompatMessageMedia,
+    isRegistered: state.creds.registered,
+    async requestSubbotPairingCode(phone) {
+      await pairingReady;
+      return sock.requestPairingCode(phone);
+    },
+    async getSubbotQr() {
+      await pairingReady;
+      if (!firstQr) throw new Error("WhatsApp no generó un QR.");
+      return firstQr;
+    },
+    isQrRejected: () => qrRejected
+  };
+}
+
+export async function bindBaileysEvents({
+  sock,
+  client,
+  handleCommand,
+  onReconnect,
+  onConnect,
+  showQr = true,
+  patchMainState = true,
+  botLabel = config.botName || "Ghost-Bot"
+}) {
+  let requestingCode = false;
+  let closed = false;
+  sock.ev.on("connection.update", async (update) => {
+    const { connection, lastDisconnect, qr } = update;
+
+    if (qr && patchMainState && process.env.GHOST_ANDROID_STATE && config.loginMethod === "resume") {
+      sock.end(new Boom("La sesión necesita vincularse de nuevo.", { statusCode: DisconnectReason.loggedOut }));
+      return;
+    }
+
+    if (showQr && qr && config.loginMethod?.toLowerCase() === "qr") {
+      if (process.env.GHOST_ANDROID_STATE && patchMainState) {
+        try { await publishQr(qr); }
+        catch { publishAndroid('error', { error: 'No se pudo dibujar el QR.' }); }
+      } else {
+        logStep("Escanea este QR con WhatsApp.");
+        qrcode.generate(qr, { small: true });
+      }
+    }
+
+    if (qr && patchMainState && process.env.GHOST_ANDROID_STATE && config.loginMethod === "code" &&
+        !sock.authState.creds.registered && !requestingCode) {
+      requestingCode = true;
+      try {
+        const code = await sock.requestPairingCode(cleanPhone(config.phoneNumber));
+        if (!closed && !sock.authState.creds.registered) publishAndroid('code', { code });
+      } catch {
+        requestingCode = false;
+        if (!closed) publishAndroid('error', { error: 'WhatsApp no generó el código. Revisá el número o probá con QR.' });
+      }
+    }
+
+    if (connection === "open") {
+      timerSession(sock, true);
+      if (patchMainState) {
+        patchBotState({ status: "ready" });
+        publishAndroid("ready");
+      }
+      onConnect?.();
+      logSuccess(`${botLabel} esta listo.`);
+      logInfo(`Prefijo: ${config.prefix} | Owner: ${config.ownerName} | Provider: baileys`);
+    }
+
+    if (connection === "close") {
+      timerSession(sock, false);
+      closed = true;
+      if (patchMainState) {
+        patchBotState({ status: "disconnected" });
+      }
+      const statusCode = new Boom(lastDisconnect?.error)?.output?.statusCode;
+      if (patchMainState) publishAndroid(statusCode === DisconnectReason.loggedOut ? "loggedOut" : "reconnecting", { reason: statusCode });
+      logWarn(`${botLabel} desconectado: ${statusCode || "sin codigo"}`);
+
+      if (shouldReconnect(lastDisconnect)) {
+        logStep(`Reconectando ${botLabel}...`);
+        onReconnect?.();
+      }
+    }
+  });
+
+  sock.ev.on("group-participants.update", update => {
+    void greetGroupMembers(sock, update).catch(error => logWarn(`Aviso de participantes: ${error.message}`));
+  });
+
+  sock.ev.on("messages.update", updates => {
+    void handleMenuPollUpdates(sock, updates).catch(error => logWarn(`Menú interactivo: ${error.message}`));
+  });
+
+  sock.ev.on("messages.upsert", async ({ messages, type }) => {
+    for (const rawMessage of messages) {
+      if (!rawMessage.message || !rawMessage.key?.remoteJid) continue;
+      if (rawMessage.key.remoteJid === "status@broadcast") continue;
+
+      messageStore.set(`${rawMessage.key.remoteJid}:${rawMessage.key.id}`, rawMessage);
+      if (messageStore.size > 600) messageStore.delete(messageStore.keys().next().value);
+      if (type !== "notify") continue;
+      trackMessage();
+      const message = buildMessageAdapter(sock, rawMessage);
+      void checkGroupLinks(sock, message).catch(error => logWarn(`Antilink: ${error.message}`));
+      void notifyAway(sock, message, config.prefix).catch(error => logWarn(`AFK: ${error.message}`));
+      const prompt = message.body.trim();
+      const isCommand = [config.prefix, ".", "!"].some(prefix => prefix && prompt.startsWith(prefix));
+      if (message.quotedId && prompt && !isCommand) {
+        try {
+          if (await handleAgentMessage({ sock, message, prompt, quotedOnly: true })) continue;
+        } catch (error) {
+          logWarn(`Agente: ${error.message}`);
+        }
+      }
+      await handleCommand(message, client);
+    }
+  });
+
+}
+
+export async function maybeRequestPairingCode(sock, isRegistered) {
+  if (!process.env.GHOST_ANDROID_STATE && config.loginMethod?.toLowerCase() === "code" && !isRegistered) {
+    const phone = cleanPhone(config.phoneNumber || process.env.PHONE_NUMBER || "");
+
+    if (!phone) {
+      logWarn("Se selecciono el modo code pero no se proporciono PHONE_NUMBER. Se usara QR.");
+    } else {
+      const pairingCode = await sock.requestPairingCode(phone);
+      logInfo(`Codigo de emparejamiento: ${pairingCode}`);
+    }
+  }
+}

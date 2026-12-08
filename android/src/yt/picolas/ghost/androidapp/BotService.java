@@ -1,0 +1,234 @@
+package yt.picolas.ghost.androidapp;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.SystemClock;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import org.json.JSONObject;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+public final class BotService extends Service {
+    private static final String CHANNEL = "ghost_connection";
+    private static final Object INSTALL_LOCK = new Object();
+    private static final ArrayDeque<String> LOG = new ArrayDeque<>();
+    static volatile boolean running;
+    static volatile long startedAtElapsed;
+    static volatile String localStatus = "idle";
+    static volatile String localError = "";
+    static volatile int revision;
+    private volatile Process child;
+    private volatile boolean closing;
+    private volatile int generation;
+    private Thread worker;
+
+    static File botDirectory(Context context) {
+        return new File(context.getFilesDir(), "bot-v19");
+    }
+
+    static File workDirectory(Context context) {
+        return new File(context.getFilesDir(), "workspace");
+    }
+
+    static File duckApiConfig(Context context) {
+        return new File(context.getNoBackupFilesDir(), "duckapi.json");
+    }
+
+    static synchronized String readLog() { return String.join("\n", LOG); }
+    static synchronized void clearLog() { LOG.clear(); revision++; }
+
+    private static synchronized void log(String line) {
+        if (LOG.size() >= 220) LOG.removeFirst();
+        LOG.addLast(line.length() > 1200 ? line.substring(0, 1200) : line);
+        revision++;
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (intent == null || "stop".equals(intent.getAction())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (running) return START_NOT_STICKY;
+
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Bot de WhatsApp", NotificationManager.IMPORTANCE_LOW));
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, BotService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
+        Notification note = new Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ghost).setContentTitle("Ghost Bot")
+            .setContentText("El servicio del bot está activo").setContentIntent(open).setOngoing(true)
+            .addAction(new Notification.Action.Builder(null, "Detener", stop).build()).build();
+        if (Build.VERSION.SDK_INT >= 34) startForeground(21, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        else startForeground(21, note);
+
+        startedAtElapsed = SystemClock.elapsedRealtime();
+        running = true;
+        closing = false;
+        localStatus = "starting";
+        localError = "";
+        String phone = intent.getStringExtra("phone");
+        String mode = intent.getStringExtra("mode");
+        int token = ++generation;
+        worker = new Thread(() -> execute(token, mode, phone), "ghost-node");
+        worker.start();
+        return START_NOT_STICKY;
+    }
+
+    private void execute(int token, String mode, String phone) {
+        File work = workDirectory(this);
+        File bot = botDirectory(this);
+        try {
+            Files.createDirectories(work.toPath());
+            Files.deleteIfExists(new File(work, "status.json").toPath());
+            Files.deleteIfExists(new File(work, "stats.json").toPath());
+            Files.deleteIfExists(new File(work, "subbots.json").toPath());
+            prepareBot(this, bot, () -> closing || generation != token);
+            if (closing || generation != token) return;
+            ProcessBuilder builder = nodeProcess(this, bot, "boot.js");
+            Map<String, String> env = builder.environment();
+            env.put("LOGIN_METHOD", "resume".equals(mode) ? "resume" : "code".equals(mode) ? "code" : "qr");
+            if (phone != null) env.put("PHONE_NUMBER", phone);
+            log("Iniciando Node.js y Baileys…");
+            Process launched = builder.start();
+            child = launched;
+            if (closing || generation != token) { launched.destroyForcibly(); return; }
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(launched.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (closing || generation != token) return;
+                    log(line.replaceAll("\\u001B\\[[;\\d]*m", ""));
+                }
+            }
+            int exit = launched.waitFor();
+            if (closing || generation != token) return;
+            localStatus = "error";
+            localError = "El motor se cerró (código " + exit + "). Revisá la consola.";
+            log(localError);
+        } catch (Exception error) {
+            if (closing || generation != token) return;
+            localStatus = "error";
+            localError = "No se pudo iniciar el motor. Revisá la consola.";
+            log(error.toString());
+        } finally {
+            if (!closing && generation == token) {
+                new android.os.Handler(getMainLooper()).post(() -> {
+                    if (generation == token && !closing) stopSelf();
+                });
+            }
+        }
+    }
+
+    private static ProcessBuilder nodeProcess(Context context, File bot, String script, String... args)
+            throws IOException {
+        File work = workDirectory(context);
+        File temp = new File(context.getCacheDir(), "media");
+        Files.createDirectories(work.toPath());
+        Files.createDirectories(temp.toPath());
+        File nativeLibs = new File(context.getApplicationInfo().nativeLibraryDir);
+        List<String> command = new ArrayList<>();
+        Collections.addAll(command, new File(nativeLibs, "libghost_node.so").getAbsolutePath(),
+            "--max-http-header-size=65536", new File(bot, script).getAbsolutePath());
+        Collections.addAll(command, args);
+        ProcessBuilder builder = new ProcessBuilder(command).directory(work).redirectErrorStream(true);
+        Map<String, String> env = builder.environment();
+        env.put("HOME", work.getAbsolutePath());
+        env.put("TMPDIR", temp.getAbsolutePath());
+        env.put("LD_LIBRARY_PATH", nativeLibs.getAbsolutePath());
+        env.put("NODE_EXTRA_CA_CERTS", new File(bot, "native/ca.pem").getAbsolutePath());
+        env.put("SSL_CERT_FILE", new File(bot, "native/ca.pem").getAbsolutePath());
+        env.put("GHOST_ANDROID_STATE", work.getAbsolutePath());
+        env.put("GHOST_DUCKAPI_CONFIG", duckApiConfig(context).getAbsolutePath());
+        env.put("GHOST_FFMPEG", new File(nativeLibs, "libghost_ffmpeg.so").getAbsolutePath());
+        env.put("GHOST_FFPROBE", new File(nativeLibs, "libghost_ffprobe.so").getAbsolutePath());
+        env.put("GHOST_WEBPMUX", new File(nativeLibs, "libghost_webpmux.so").getAbsolutePath());
+        env.put("GHOST_DWEBP", new File(nativeLibs, "libghost_dwebp.so").getAbsolutePath());
+        return builder;
+    }
+
+    static JSONObject runAiProbe(Context context, String provider) throws Exception {
+        File bot = botDirectory(context);
+        prepareBot(context, bot, () -> Thread.currentThread().isInterrupted());
+        Process probe = nodeProcess(context, bot, "utils/aiProbe.js", provider).start();
+        try {
+            if (!probe.waitFor(55, TimeUnit.SECONDS)) {
+                return new JSONObject().put("status", "timeout").put("detail", "La prueba tardó demasiado.");
+            }
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(probe.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.startsWith("{") && line.endsWith("}")) return new JSONObject(line);
+                }
+            }
+            return new JSONObject().put("status", "unavailable").put("detail", "No se pudo completar la prueba.");
+        } finally {
+            if (probe.isAlive()) probe.destroyForcibly();
+        }
+    }
+
+    private static void prepareBot(Context context, File bot, BooleanSupplier canceled) throws IOException {
+        synchronized (INSTALL_LOCK) {
+            File ready = new File(bot, ".installed");
+            if (ready.isFile()) return;
+            Files.createDirectories(bot.toPath());
+            try (ZipInputStream zip = new ZipInputStream(context.getAssets().open("bot.zip"))) {
+                String base = bot.getCanonicalPath() + File.separator;
+                byte[] block = new byte[65536];
+                for (ZipEntry entry; (entry = zip.getNextEntry()) != null;) {
+                    if (canceled.getAsBoolean()) throw new IOException("Instalación interrumpida");
+                    File file = new File(bot, entry.getName());
+                    if (!file.getCanonicalPath().startsWith(base)) throw new IOException("Archivo fuera del directorio");
+                    if (entry.isDirectory()) {
+                        Files.createDirectories(file.toPath());
+                    } else {
+                        Files.createDirectories(file.getParentFile().toPath());
+                        try (FileOutputStream target = new FileOutputStream(file)) {
+                            for (int size; (size = zip.read(block)) > 0;) target.write(block, 0, size);
+                        }
+                    }
+                }
+            }
+            if (!new File(bot, "boot.js").isFile()) throw new IOException("Falta el motor del bot");
+            if (!ready.createNewFile() && !ready.exists()) throw new IOException("No se pudo guardar la instalación");
+        }
+    }
+
+    @Override public void onDestroy() {
+        closing = true;
+        generation++;
+        if (child != null) child.destroyForcibly();
+        if (worker != null) worker.interrupt();
+        running = false;
+        startedAtElapsed = 0;
+        if (!"error".equals(localStatus)) {
+            localStatus = "idle";
+            localError = "";
+        }
+        File status = new File(workDirectory(this), "status.json");
+        status.delete();
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        super.onDestroy();
+    }
+}

@@ -1,1 +1,91 @@
-# GhostBot-WhatsApp
+# Ghost Bot Android 0.8.0 por Picolas
+
+Integración de Ghost-BOT-BETA, revisión 5b5cdaa, con Baileys 7.1.1. APK para Android ARM64. Los comandos .menu y .menu2 abren las categorías con un botón de WhatsApp. El menú muestra la foto del perfil con un logo local disponible como respaldo. El menú envía la lista en un mensaje normal y ofrece los botones en un mensaje adicional. El comando .as crea stickers con audio.
+
+## Panel Android
+
+Tras vincular WhatsApp, el panel muestra el estado del bot, controles de encendido y una lista de subbots con su foto y número. Las credenciales siguen en el directorio de trabajo privado y los subbots con registro previo arrancan con el bot principal. El seguimiento automático se configura con un enlace de canal desde el panel y se aplica únicamente a los subbots que estén conectados. El panel muestra el resultado de cada cuenta.
+
+## Ghost Bot Panel 0.4.0
+
+El panel usa una interfaz monocromática con superficies translúcidas. Incluye Start, Stop, tiempo activo, mensajes procesados, comandos ejecutados, RAM y plugins. El tiempo activo comienza al arrancar el servicio Android. Los contadores se reinician al arrancar el motor.
+
+Paquete Android `yt.picolas.ghost.androidapp`. Se instala en paralelo a Ghost Bot 0.3.x y se vincula como un nuevo dispositivo. Para que futuras actualizaciones se instalen sobre esta versión, usá la misma clave privada de firma de Ghost Bot Panel. La clave se conserva por separado del código y del APK.
+
+## Menú y Gemini
+
+`.menu` y `.menu2` muestran las categorías completas y el tiempo activo con los marcos, los alias y el formato de [YukiBot-MD](https://github.com/iamDestroy/YukiBot-MD), adaptados a los comandos de Ghost Bot. El aviso MIT de YukiBot-MD se conserva en `bot/assets/YukiBot-MD-LICENSE.txt`. `.menu game`, `.menu tools` y `.menu ai` muestran el detalle. La foto del bot y los controles de WhatsApp usan los mecanismos del menú anterior.
+
+### Consultas de IA
+
+- `.ai Explicame qué es un eclipse` elige un proveedor automáticamente. Prioriza Gemini para consultas generales o búsquedas, ChatGPT para redacción, y DeepSeek o Nemotron para programación y matemática.
+- `.gemini` abre Gemini Web en modo invitado. `.gpt` usa el proxy público enlazado por [chatgpt-proxy](https://github.com/lordmacu/chatgpt-proxy).
+- `.deepseek` llama a DeepSeek V4.1 Flash por [OVHcloud AI Endpoints](https://www.ovhcloud.com/en/public-cloud/ai-endpoints/catalog/). La app verifica el modelo devuelto.
+- `.nemotron` o `.nvidia` llama a NVIDIA Nemotron 3.5 Lightning por [Kilo Gateway](https://kilo.ai/docs/gateway).
+| Comando DuckAPI | Modelo |
+| --- | --- |
+| `.claude` | Claude Haiku 5.5 |
+| `.gpt6luna` | GPT-6 Luna |
+| `.gpt54mini` | GPT-5.4 mini |
+| `.mistral` | Mistral Small 4 |
+| `.gptoss` | GPT-OSS 120B |
+| `.gemma` | Gemma 4 31B |
+
+El bot consulta el catálogo del servidor antes de usar el modelo solicitado. Desde **Opciones de IA → Conectar DuckAPI**, guardá una vez la URL HTTPS de un servidor [DuckAPI](https://github.com/hirotomasato/duckapi). Si el servidor exige una clave, agregala ahí mismo. Los usuarios que escriben por WhatsApp pueden usar los comandos de inmediato sin cookies ni cuentas propias. El servidor ejecuta DuckAPI con Chrome y Playwright según las instrucciones del repositorio. Configurá `DUCKAI_NEW_CHAT=1` en DuckAPI para iniciar un chat independiente por consulta. En una instalación Node de Ghost Bot se pueden usar `DUCKAPI_URL` y `DUCKAPI_KEY`.
+**Panel → Opciones de IA** muestra el resultado, la demora y la fecha de la última prueba de cada proveedor. Los botones **Probar** y **Probar todas** envían un mensaje fijo y funcionan con el bot detenido.
+
+### Ghost Agent
+
+- `.agent Creame una web de gatos` entrega archivos como documentos por WhatsApp. Para revisarlos, respondé a un mensaje o archivo de tu agente en ese chat, o escribí, por ejemplo, `.agent Agregale animaciones`. `.agent archivos` reenvía el proyecto actual y `.agent nuevo` borra tu historial del agente en ese chat.
+- El bot guarda una conversación por cuenta vinculada, chat y participante en el teléfono. En grupos cualquiera puede ver los mensajes y archivos públicos del chat. El agente envía el contexto de esa conversación a Nemotron por Kilo Gateway o, si no responde, a Gemini invitado. Entrega sitios estáticos y archivos de texto o código como HTML, CSS, JS, JSON, CSV y Markdown. Admite hasta seis archivos por proyecto y conserva las últimas seis interacciones. Los archivos se envían como documentos y se pueden abrir localmente.
+
+## Generar imágenes
+
+Escribí `.crearimagen un fantasma viendo una aurora boreal` en WhatsApp. También podés usar `.dibujar` o `.imagine`. El bot manda la descripción a [AI Horde](https://aihorde.net/api/) en modo invitado y envía la imagen como foto al chat del pedido. No requiere cuenta ni configuración en Android. El generador usa una cola de voluntarios y admite un pedido a la vez. Si el resultado tarda más de tres minutos, el bot avisa y cancela el pedido.
+
+## Respuestas de WhatsApp
+
+`.ai` edita un único mensaje de carga y lo reemplaza por la primera parte de la respuesta. Convierte tablas y sugerencias al formato de WhatsApp y adjunta las imágenes disponibles si el servidor devuelve archivos o enlaces compatibles. La prueba de invitado incluye una imagen real de la Nebulosa de Orión que Gemini devolvió como referencia de un adjunto.
+
+`.menu2` muestra el menú de texto y envía una encuesta nativa para seleccionar una categoría. El bot responde al voto de la encuesta y admite también el comando escrito, por ejemplo `.menu2 media`. La encuesta dura 30 minutos o hasta que se reinicie el bot.
+
+## Destino de las respuestas
+
+El bot usa el chat del comando como destino de las respuestas. Solo emplea el número de la cuenta vinculada para responder a un chat propio que WhatsApp identificó como tal. Los chats privados con otras personas y los grupos conservan su destino original.
+
+## Comandos de la versión 0.5.5
+
+- **Estudio:** respondé a un mensaje con `.resumir`, `.traducir en` o `.flashcards`. El texto citado se procesa con Gemini en modo invitado.
+- **Grupos:** `.bienvenida Hola @usuario`, `.despedida activar`, `.reglas`, `.setreglas Texto`, `.antilink activar`, `.admins`, `.cerrargrupo` y `.abrirgrupo`. El bot tiene que ser administrador para distinguir su propia invitación de las de otros grupos y para cambiar quién puede enviar mensajes. Antilink avisa a los administradores en el grupo.
+- **Juegos:** `.horoscopo leo` muestra un mensaje recreativo del día. `.ranking` guarda un punto por acierto en `.acertijo`, `.math` o `.moneda` con una elección, y por ganar en `.ppt`.
+- **Utilidades:** `.temporizador 5m` avisa en el chat y `.temporizador cancelar` cancela el aviso. `.afk Estudiando` avisa en el grupo al mencionar a la persona ausente y termina cuando vuelve a escribir. `.ayudacomando ai` muestra el uso y los alias.
+
+Las reglas, los mensajes de bienvenida y despedida, el ajuste antilink y los puntajes se guardan en el teléfono. Los temporizadores y las ausencias se mantienen mientras el bot está encendido.
+
+## Actualizaciones del motor
+
+Instalá el APK 0.8.0 una vez. Cada vez que arrancás el bot, la app comprueba el paquete de actualización en `picolasYT2/GhostBot-WhatsApp`, rama `main`, ruta `updates/latest.json`. Verifica la firma del mantenedor y usa la revisión más nueva compatible. Sin red, usa la revisión verificada que ya tiene o el motor incluido en el APK. El estado de WhatsApp y la configuración siguen en los directorios privados de la app.
+
+Para publicar una actualización, incrementá el número de revisión y generá un paquete firmado con la misma clave que firma el APK. El certificado público va en `bot/update/public.pem` y la clave privada se usa localmente.
+
+```bash
+openssl pkcs12 -in /ruta/firma.p12 -nocerts -noenc \
+  | node scripts/make-update.mjs 21
+```
+
+Publicá el código y `updates/latest.json` en `main`. Los cambios a Android, al mecanismo de actualización o a las dependencias nativas se distribuyen con otro APK.
+
+## Compilar
+
+En Linux x86_64, instalá JDK, Node.js, Android SDK 35 y Build Tools 35.0.0. El script también usa Python 3.11 o posterior, curl, dpkg-deb, readelf, patchelf y zip. Configurá ANDROID_SDK_ROOT y ejecutá `bash build-apk.sh`. El script descarga las herramientas nativas y dependencias del repositorio de Termux durante la compilación. La aplicación instala esas herramientas dentro de su propio paquete y ejecuta el bot localmente.
+
+La firma se genera localmente en `build/local-signing.p12`. Usá GHOST_SIGNING_KEY, GHOST_SIGNING_ALIAS y GHOST_SIGNING_PASSWORD para compilar con una clave existente.
+
+Fuentes originales del bot: https://github.com/picolasYT/Ghost-BOT-BETA
+Recetas de las herramientas ARM64: https://github.com/termux/termux-packages
+
+Para vincular un subbot desde WhatsApp, mandá `.code` en privado. Si WhatsApp no muestra el número, usá `.code 5491123456789` con el número internacional real de la cuenta que vas a vincular.
+
+Desde la versión 0.7.4, `.code` espera el primer QR de Baileys y después solicita un código usando el flujo de YukiBot-MD. `.code qr` envía un QR para mostrar en otra pantalla y escanear con el WhatsApp del número solicitado. El bot intenta borrar sus mensajes de vínculo después de un minuto.
+
+`.ytmp4` y `.ytmp3` usan el servicio de conversión de [YtMP4](https://ytmp4.co.za/es). Aceptan un enlace o un nombre de YouTube. Ghost Bot verifica el archivo recibido y prepara video H.264 con audio AAC para WhatsApp si hace falta.
