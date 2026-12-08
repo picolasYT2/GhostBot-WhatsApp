@@ -41,11 +41,16 @@ async function replyFromAgent({ sock, message, key, session, prompt }) {
     await sendFiles(sock, message, session, update.files);
     const reply = update.message || "Archivos preparados.";
     const guidance = "\n\nRespondé a este mensaje o usá .agent para continuar tu proyecto.";
-    remember(session, await sock.sendMessage(message.from, { text: "✦ *Ghost Agent*\n\n" + reply + guidance }, quote(message)));
+    const chars = Array.from("✦ *Ghost Agent*\n\n" + reply + guidance);
+    for (let offset = 0; offset < chars.length; offset += 3500) {
+      remember(session, await sock.sendMessage(message.from, {
+        text: chars.slice(offset, offset + 3500).join("")
+      }, quote(message)));
+    }
     await saveAgentSession(key, session);
   } catch (error) {
     status = error instanceof AiProviderError ? error.message
-      : "No pude completar el pedido. Probá de nuevo o pedí el cambio en partes.";
+      : "El agente no pudo terminar el pedido esta vez. Podés volver a intentarlo.";
   } finally {
     if (!await finish(status) && status !== "✓ Listo.") await message.reply(status);
   }

@@ -71,7 +71,7 @@ export async function answerFromProxy(config, question, { messages, maxTokens, t
     };
   }).filter(part => typeof part.url === "string");
   if (!text.trim() && !images.length) throw new Error("invalid response");
-  return { text, images, model: body.model };
+  return { text, images, model: body.model, finishReason: body?.choices?.[0]?.finish_reason };
 }
 
 const providers = {

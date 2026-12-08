@@ -117,8 +117,8 @@ export function extractGuestReply(data) {
   return { text: result, images: [...images.values()] };
 }
 
-export async function answerFromGeminiGuest(prompt) {
-  const signal = AbortSignal.timeout(42_000);
+export async function answerFromGeminiGuest(prompt, { timeout = 42_000 } = {}) {
+  const signal = AbortSignal.timeout(timeout);
   const session = await guestSession(signal);
   const requestId = randomUUID().toUpperCase();
   const request = new URL(streamPath, base);
