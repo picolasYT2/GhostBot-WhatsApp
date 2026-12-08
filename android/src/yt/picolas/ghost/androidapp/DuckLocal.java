@@ -73,15 +73,16 @@ final class DuckLocal {
             String question = work.getString("question");
             String model = work.getString("model");
             String label = work.getString("label");
+            String pickerLabel = work.optString("pickerLabel", label);
             int timeout = work.getInt("timeout");
             if (question.isEmpty() || question.length() > 10000 || !model.matches("[a-zA-Z0-9._/-]{1,140}")
-                    || label.isEmpty() || label.length() > 120 || timeout < 2000 || timeout > 55000) {
+                    || label.isEmpty() || label.length() > 120 || pickerLabel.isEmpty() || pickerLabel.length() > 120 || timeout < 2000 || timeout > 55000) {
                 throw new IllegalArgumentException();
             }
             active = request;
             deadline = SystemClock.elapsedRealtime() + timeout;
             command = script + "\nJSON.stringify(window.ghostDuckLocal(" + JSONObject.quote(model) + ","
-                + JSONObject.quote(label) + "," + JSONObject.quote(question) + "));";
+                + JSONObject.quote(label) + "," + JSONObject.quote(pickerLabel) + "," + JSONObject.quote(question) + "));";
             web = createWebView(context);
             web.setWebViewClient(new DuckNavigation() {
                 @Override public void onPageFinished(WebView view, String address) {

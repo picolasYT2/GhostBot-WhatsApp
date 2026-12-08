@@ -1,4 +1,4 @@
-# Ghost Bot Android 0.9.0 por Picolas
+# Ghost Bot Android 0.9.1 por Picolas
 
 Integración de Ghost-BOT-BETA, revisión 5b5cdaa, con Baileys 7.1.1. APK para Android ARM64. Los comandos .menu y .menu2 abren las categorías con un botón de WhatsApp. El menú muestra la foto del perfil con un logo local disponible como respaldo. El menú envía la lista en un mensaje normal y ofrece los botones en un mensaje adicional. El comando .as crea stickers con audio.
 
@@ -22,18 +22,11 @@ Paquete Android `yt.picolas.ghost.androidapp`. Se instala en paralelo a Ghost Bo
 - `.gemini` abre Gemini Web en modo invitado. `.gpt` usa el proxy público enlazado por [chatgpt-proxy](https://github.com/lordmacu/chatgpt-proxy).
 - `.deepseek` llama a DeepSeek V4.1 Flash por [OVHcloud AI Endpoints](https://www.ovhcloud.com/en/public-cloud/ai-endpoints/catalog/). La app verifica el modelo devuelto.
 - `.nemotron` o `.nvidia` llama a NVIDIA Nemotron 3.5 Lightning por [Kilo Gateway](https://kilo.ai/docs/gateway).
-| Comando DuckAPI | Modelo |
-| --- | --- |
-| `.claude` | Claude Haiku 5.5 |
-| `.gpt6luna` | GPT-6 Luna |
-| `.gpt54mini` | GPT-5.4 mini |
-| `.mistral` | Mistral Small 4 |
-| `.gptoss` | GPT-OSS 120B |
-| `.gemma` | Gemma 4 31B |
+Duck.ai está disponible para `.claude` (Claude Haiku 5.5).
 
-En Android, Ghost Bot Panel abre Duck.ai con el WebView del sistema y pasa las consultas al bot mediante archivos temporales privados en el dispositivo. Cada consulta empieza en un chat nuevo y el bot verifica el modelo elegido antes de devolver la respuesta. Encendé el bot y usá cualquiera de los seis comandos. Duck.ai requiere conexión a Internet. Si muestra un aviso, revisalo desde **Opciones de IA → Abrir Duck.ai**.
+En Android, Ghost Bot Panel abre Duck.ai con el WebView del sistema y pasa las consultas al bot mediante archivos temporales privados en el dispositivo. Cada consulta empieza en un chat nuevo y el bot verifica el modelo elegido antes de devolver la respuesta. Encendé el bot y usá `.claude`. Duck.ai requiere conexión a Internet. Si muestra un aviso, revisalo desde **Opciones de IA → Abrir Duck.ai**.
 
-**Panel → Opciones de IA** muestra el resultado, la demora y la fecha de la última prueba de cada proveedor. Para probar los modelos de Duck.ai, el bot tiene que estar encendido.
+**Panel → Opciones de IA** muestra el resultado, la demora y la fecha de la última prueba de cada proveedor. Para probar Claude, el bot tiene que estar encendido.
 
 ### Ghost Agent
 
@@ -65,13 +58,13 @@ Las reglas, los mensajes de bienvenida y despedida, el ajuste antilink y los pun
 
 ## Actualizaciones del motor
 
-Instalá el APK 0.9.0 una vez. Cada vez que arrancás el bot, la app comprueba el paquete de actualización en `picolasYT2/GhostBot-WhatsApp`, rama `main`, ruta `updates/latest-android-21.json`. Verifica la firma del mantenedor y usa la revisión más nueva compatible. Sin red, usa la revisión verificada que ya tiene o el motor incluido en el APK. El estado de WhatsApp y la configuración siguen en los directorios privados de la app.
+Instalá el APK 0.9.1 una vez. Cada vez que arrancás el bot, la app comprueba el paquete de actualización en `picolasYT2/GhostBot-WhatsApp`, rama `main`, ruta `updates/latest-android-21.json`. Verifica la firma del mantenedor y usa la revisión más nueva compatible. Sin red, usa la revisión verificada que ya tiene o el motor incluido en el APK. El estado de WhatsApp y la configuración siguen en los directorios privados de la app.
 
 Para publicar una actualización, incrementá el número de revisión y generá un paquete firmado con la misma clave que firma el APK. El certificado público va en `bot/update/public.pem` y la clave privada se usa localmente.
 
 ```bash
 openssl pkcs12 -in /ruta/firma.p12 -nocerts -noenc \
-  | node scripts/make-update.mjs 22
+  | node scripts/make-update.mjs 23
 ```
 
 Publicá el código y `updates/latest-android-21.json` en `main`. Los cambios a Android, al mecanismo de actualización o a las dependencias nativas se distribuyen con otro APK.

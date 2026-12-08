@@ -63,10 +63,8 @@ public final class MainActivity extends Activity {
         "https://(?:www\\.)?whatsapp\\.com/channel/[A-Za-z0-9_-]{10,128}/?(?:[?#].*)?",
         Pattern.CASE_INSENSITIVE);
     private static final Pattern PHONE = Pattern.compile("[0-9]{8,15}");
-    private static final String[] AI_IDS = {"gemini", "gpt", "deepseek", "nemotron", "claude",
-        "gpt6luna", "gpt54mini", "mistral", "gptoss", "gemma"};
-    private static final String[] AI_NAMES = {"Gemini", "ChatGPT", "DeepSeek", "NVIDIA Nemotron", "Claude Haiku 5.5",
-        "GPT-6 Luna", "GPT-5.4 mini", "Mistral Small 4", "GPT-OSS 120B", "Gemma 4 31B"};
+    private static final String[] AI_IDS = {"gemini", "gpt", "deepseek", "nemotron", "claude"};
+    private static final String[] AI_NAMES = {"Gemini", "ChatGPT", "DeepSeek", "NVIDIA Nemotron", "Claude Haiku 5.5"};
     private static final ExecutorService AI_TESTS = Executors.newFixedThreadPool(2);
     private static final ExecutorService DUCK_TESTS = Executors.newSingleThreadExecutor();
     private static final Set<String> AI_TESTING = ConcurrentHashMap.newKeySet();
@@ -472,7 +470,7 @@ public final class MainActivity extends Activity {
     private void startAiTest(String provider) {
         if (!AI_TESTING.add(provider)) return;
         android.content.Context app = getApplicationContext();
-        ExecutorService executor = Arrays.asList(AI_IDS).indexOf(provider) >= 4 ? DUCK_TESTS : AI_TESTS;
+        ExecutorService executor = "claude".equals(provider) ? DUCK_TESTS : AI_TESTS;
         executor.execute(() -> {
             JSONObject result;
             try {
@@ -544,7 +542,7 @@ public final class MainActivity extends Activity {
     private void updateDashboard(boolean active) {
         File work = BotService.workDirectory(this);
         JSONObject plan = json(new File(work, "channel-plan.json"));
-        aiDetail.setText("Duck.ai se ejecuta en este celular mientras Ghost Bot está activo.");
+        aiDetail.setText("Claude usa Duck.ai en este celular mientras Ghost Bot está activo.");
         JSONObject channel = json(new File(work, "channel-state.json"));
         boolean enabled = plan.optBoolean("enabled");
         boolean currentChannel = enabled && plan.optString("revision").equals(channel.optString("revision"));

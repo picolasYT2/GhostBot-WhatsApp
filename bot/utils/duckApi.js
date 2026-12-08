@@ -3,12 +3,11 @@ import { AiProviderError, answerFromProxy } from "./configuredAi.js";
 import { readHttpText } from "./readHttpText.js";
 
 export const duckModels = {
-  claude: { name: "Claude Haiku 5.5", ids: ["claude-haiku-5-5", "anthropic/claude-haiku-5.5"] },
-  gpt6luna: { name: "GPT-6 Luna", ids: ["gpt-6-luna", "openai/gpt-6-luna"] },
-  gpt54mini: { name: "GPT-5.4 mini", ids: ["gpt-5.4-mini", "openai/gpt-5.4-mini"] },
-  mistral: { name: "Mistral Small 4", ids: ["mistral-small-2603", "mistralai/mistral-small-2603"] },
-  gptoss: { name: "GPT-OSS 120B", ids: ["tinfoil/gpt-oss-120b", "openai/gpt-oss-120b"] },
-  gemma: { name: "Gemma 4 31B", ids: ["tinfoil/gemma4-31b", "google/gemma-4-31b"] }
+  claude: {
+    name: "Claude Haiku 5.5",
+    pickerLabel: "Haiku 5.5",
+    ids: ["claude-haiku-5-5", "anthropic/claude-haiku-5.5"]
+  }
 };
 
 function apiBase(value) {

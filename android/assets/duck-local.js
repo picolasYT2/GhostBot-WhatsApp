@@ -6,7 +6,7 @@
   const disabled = node => node.disabled || node.getAttribute("aria-disabled") === "true";
   const normalize = value => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const composer = () => document.querySelector('[data-testid="duckai-chat-input"]');
-  const picker = () => document.querySelector('[data-testid="model-picker-button"]');
+  const picker = () => [...document.querySelectorAll('[data-testid="model-picker-button"]')].find(visible);
   const verification = "Duck.ai pidió una verificación. Abrí Duck.ai en el Panel para revisar el aviso.";
   const unavailable = "No se pudo abrir el chat de Duck.ai. Revisá si hay algún aviso desde el Panel.";
   const result = {};
@@ -99,7 +99,7 @@
     }
   };
 
-  window.ghostDuckLocal = (model, label, question) => {
+  window.ghostDuckLocal = (model, label, pickerLabel, question) => {
     if (!started) {
       started = performance.now();
       chosenModel = model;
@@ -116,12 +116,14 @@
     }
     const button = picker();
     const input = composer()?.querySelector("textarea");
+    const buttonLabel = normalize(button?.textContent);
+    const matchesPicker = buttonLabel === normalize(pickerLabel) || buttonLabel === normalize(label);
     if (!visible(button) || !visible(input)) {
       if (performance.now() - started > 12000) failure(unavailable);
       return result;
     }
     if (phase === "model") {
-      if (normalize(button.textContent) === normalize(label)) {
+      if (matchesPicker) {
         phase = "type";
       } else {
         if (button.getAttribute("aria-expanded") !== "true") {
@@ -145,7 +147,7 @@
       }
     }
     if (phase === "confirm") {
-      if (normalize(button.textContent) !== normalize(label)) {
+      if (!matchesPicker) {
         if (performance.now() - selectedAt > 5000) failure("Duck.ai no seleccionó el modelo solicitado.");
         return result;
       }
@@ -158,7 +160,7 @@
       return result;
     }
     const submit = composer()?.querySelector('button[type="submit"]');
-    if (normalize(button.textContent) !== normalize(label)) {
+    if (!matchesPicker) {
       failure("Duck.ai cambió el modelo antes de enviar la consulta.");
       return result;
     }

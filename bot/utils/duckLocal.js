@@ -15,7 +15,7 @@ export async function askDuckLocal(model, question, timeout) {
   const deadline = Date.now() + limit;
   try {
     await fs.writeFile(temporary, JSON.stringify({
-      model: model.ids[0], label: model.name, question, timeout: limit
+      model: model.ids[0], label: model.name, pickerLabel: model.pickerLabel, question, timeout: limit
     }), { mode: 0o600, flag: "wx" });
     await fs.rename(temporary, request);
     do {
