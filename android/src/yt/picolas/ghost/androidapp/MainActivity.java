@@ -539,6 +539,42 @@ public final class MainActivity extends Activity {
         return label;
     }
 
+    private String deletionStatus(File work, String phone) {
+        if (new File(work, "subbot-delete/" + phone + ".json").isFile()) return "Borrando…";
+        return json(new File(work, "subbot-delete/" + phone + ".error")).optString("error");
+    }
+
+    private void confirmSubbotDeletion(String phone) {
+        if (!PHONE.matcher(phone).matches()) return;
+        new AlertDialog.Builder(this)
+            .setTitle("Borrar subbot")
+            .setMessage("Se borrará la sesión de +" + phone + ". Para volver a usar ese subbot, tendrás que vincularlo de nuevo.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Borrar", (dialog, item) -> {
+                File work = BotService.workDirectory(this);
+                File queue = new File(work, "subbot-delete");
+                File request = new File(queue, phone + ".json");
+                try {
+                    Files.createDirectories(queue.toPath());
+                    Files.deleteIfExists(new File(queue, phone + ".error").toPath());
+                    if (BotService.running) {
+                        File staging = new File(queue, phone + ".tmp");
+                        Files.write(staging.toPath(), "{}".getBytes(StandardCharsets.UTF_8));
+                        Files.move(staging.toPath(), request.toPath(),
+                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    } else {
+                        erase(new File(work, "data/auth/ghost-subbot-" + phone));
+                        Files.deleteIfExists(new File(work, "avatars/" + phone + ".jpg").toPath());
+                        Files.deleteIfExists(request.toPath());
+                        Toast.makeText(this, "Subbot borrado del panel.", Toast.LENGTH_SHORT).show();
+                    }
+                    update();
+                } catch (Exception error) {
+                    Toast.makeText(this, "No se pudo borrar el subbot.", Toast.LENGTH_SHORT).show();
+                }
+            }).show();
+    }
+
     private void updateDashboard(boolean active) {
         File work = BotService.workDirectory(this);
         JSONObject plan = json(new File(work, "channel-plan.json"));
@@ -579,7 +615,7 @@ public final class MainActivity extends Activity {
             String follow = results != null ? results.optString(phone) : "";
             if ("following".equals(follow)) following++;
             if ("error".equals(follow)) failed++;
-            signature.append(phone).append(subbotStatus(item.getValue(), active, enabled && follow.isEmpty() ? "pending" : follow))
+            signature.append(phone).append(deletionStatus(work, phone)).append(subbotStatus(item.getValue(), active, enabled && follow.isEmpty() ? "pending" : follow))
                 .append(new File(work, "avatars/" + phone + ".jpg").lastModified()).append(';');
         }
         subbotCount.setText(connected + " conectados · " + entries.size() + " en total");
@@ -617,9 +653,17 @@ public final class MainActivity extends Activity {
             LinearLayout copy = stack();
             copy.setPadding(dp(11), 0, 0, 0);
             add(copy, label("+" + phone, 15, white, true), 0);
-            add(copy, label(subbotStatus(item.getValue(), active, enabled && follow.isEmpty() ? "pending" : follow),
-                13, muted, false), 2);
+            String deletion = deletionStatus(work, phone);
+            add(copy, label(deletion.isEmpty()
+                ? subbotStatus(item.getValue(), active, enabled && follow.isEmpty() ? "pending" : follow)
+                : deletion, 13, muted, false), 2);
             row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView delete = button("Borrar", false, () -> confirmSubbotDeletion(phone));
+            delete.setContentDescription("Borrar subbot +" + phone);
+            delete.setEnabled(!active || !"Borrando…".equals(deletion));
+            LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(-2, dp(44));
+            deleteParams.leftMargin = dp(8);
+            row.addView(delete, deleteParams);
             add(subbotRows, row, 7);
         }
     }
@@ -712,7 +756,7 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private void erase(File file) throws java.io.IOException {
-        File[] children = file.listFiles();
+        File[] children = Files.isSymbolicLink(file.toPath()) ? null : file.listFiles();
         if (children != null) for (File child : children) erase(child);
         Files.deleteIfExists(file.toPath());
     }

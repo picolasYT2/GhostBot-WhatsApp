@@ -5,7 +5,7 @@ root="$PWD"
 sdk=${ANDROID_SDK_ROOT:?Set ANDROID_SDK_ROOT to the Android SDK}
 tools="$sdk/build-tools/35.0.0"
 platform="$sdk/platforms/android-35/android.jar"
-output=${1:-"$root/Ghost-Bot-0.9.1-Android-arm64.apk"}
+output=${1:-"$root/Ghost-Bot-0.9.2-Android-arm64.apk"}
 key=${GHOST_SIGNING_KEY:-"$root/build/local-signing.p12"}
 
 if [[ "${GHOST_REUSE_BUILD_INPUTS:-0}" == 1 ]]; then

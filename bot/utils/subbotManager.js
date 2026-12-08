@@ -29,15 +29,6 @@ async function closeClient(client) {
   } catch {}
 }
 
-function removeSessionDir(sessionDir = "") {
-  if (!sessionDir) return;
-  try {
-    if (fs.existsSync(sessionDir)) {
-      fs.rmSync(sessionDir, { recursive: true, force: true });
-    }
-  } catch {}
-}
-
 function createEntry(phone) {
   const existing = subbotStore.get(phone);
   if (existing) return existing;
@@ -188,10 +179,7 @@ function attachSubbotLifecycle({ sock, runtime, entry, mainClient, ownerChat, no
 
     if (connection === "close") {
       if (entry.shuttingDown) {
-        touchEntry(entry, {
-          status: "stopped",
-          error: ""
-        });
+        if (entry.status !== "stopping") touchEntry(entry, { status: "stopped", error: "" });
         return;
       }
 
@@ -390,25 +378,30 @@ export function getSubbot(phone) {
   return normalized ? subbotStore.get(normalized) || null : null;
 }
 
-export async function stopSubbot(phone) {
+export async function stopSubbot(phone, { authRoot } = {}) {
   const normalized = cleanPhone(phone);
   if (!normalized) {
     throw new Error("Numero invalido.");
   }
 
   const entry = subbotStore.get(normalized);
-  if (!entry?.client) {
+  if (!entry?.client && !authRoot) {
     throw new Error("No encontre un subbot activo con ese numero.");
   }
 
-  touchEntry(entry, { status: "stopping", shuttingDown: true });
-  clearTimeout(entry.reconnectTimer);
+  const session = entry?.authPath || (authRoot && path.join(authRoot, `ghost-subbot-${normalized}`));
+  if (entry) {
+    touchEntry(entry, { status: "stopping", shuttingDown: true });
+    clearTimeout(entry.reconnectTimer);
+    await destroyClient(entry.client);
+  }
 
   try {
-    await destroyClient(entry.client);
-  } catch {}
-
-  removeSessionDir(entry.authPath);
+    if (session) fs.rmSync(session, { recursive: true, force: true });
+  } catch (error) {
+    if (entry) touchEntry(entry, { status: "error", error: "No se pudo borrar la sesión." });
+    throw error;
+  }
   subbotStore.delete(normalized);
   publishSubbotState();
 }
