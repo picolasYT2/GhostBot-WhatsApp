@@ -58,9 +58,8 @@ export default {
             image, caption: start + "\n*›* Escaneá el QR con ese WhatsApp desde otra pantalla."
           }));
         } else {
-          const code = result.pairingCode.replace(/^(.{4})(.{4})$/, "$1-$2");
-          sent.push(await message.reply(start + "\n*›* Elegí *Vincular con el número de teléfono* e ingresá *" +
-            code + "* aunque no aparezca una notificación."));
+          sent.push(await message.reply(start + "\n*›* Elegí *Vincular con el número de teléfono*. El código está en el siguiente mensaje."));
+          sent.push(await message.reply(result.pairingCode));
         }
       } finally {
         if (sock?.sendMessage && sent.some(item => item?.key?.id)) {
