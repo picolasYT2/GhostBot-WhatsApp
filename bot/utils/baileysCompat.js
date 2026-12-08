@@ -33,6 +33,22 @@ import { patchBotState } from "./appState.js";
 const logger = pino({ level: "silent" });
 const messageStore = global.baileysMessageStore || (global.baileysMessageStore = new Map());
 
+let versionRequest;
+let versionExpiresAt = 0;
+
+function preferredBaileysVersion() {
+  if (!versionRequest || Date.now() >= versionExpiresAt) {
+    versionExpiresAt = Infinity;
+    versionRequest = fetchLatestBaileysVersion()
+      .catch(() => ({ isLatest: false }))
+      .then(result => {
+        versionExpiresAt = Date.now() + (result.isLatest ? 30 * 60_000 : 60_000);
+        return result;
+      });
+  }
+  return versionRequest;
+}
+
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
@@ -491,7 +507,7 @@ export async function createBaileysSessionRuntime({
     ensureDir(sessionDir);
     ({ state, saveCreds } = await useMultiFileAuthState(sessionDir));
   }
-  const { version, isLatest } = await fetchLatestBaileysVersion();
+  const { version, isLatest } = await preferredBaileysVersion();
 
   const browser = isSubbot
     ? (pairingMode === "code" && !state.creds.registered ? Browsers.macOS("Chrome") : Browsers.windows("Chrome"))
@@ -645,7 +661,24 @@ export async function bindBaileysEvents({
     void handleMenuPollUpdates(sock, updates).catch(error => logWarn(`Menú interactivo: ${error.message}`));
   });
 
-  sock.ev.on("messages.upsert", async ({ messages, type }) => {
+  const pendingChats = new Map();
+
+  async function processMessage(message) {
+    void checkGroupLinks(sock, message).catch(error => logWarn(`Antilink: ${error.message}`));
+    void notifyAway(sock, message, config.prefix).catch(error => logWarn(`AFK: ${error.message}`));
+    const prompt = message.body.trim();
+    const isCommand = [config.prefix, ".", "!"].some(prefix => prefix && prompt.startsWith(prefix));
+    if (message.quotedId && prompt && !isCommand) {
+      try {
+        if (await handleAgentMessage({ sock, message, prompt, quotedOnly: true })) return;
+      } catch (error) {
+        logWarn(`Agente: ${error.message}`);
+      }
+    }
+    await handleCommand(message, client);
+  }
+
+  sock.ev.on("messages.upsert", ({ messages, type }) => {
     for (const rawMessage of messages) {
       if (!rawMessage.message || !rawMessage.key?.remoteJid) continue;
       if (rawMessage.key.remoteJid === "status@broadcast") continue;
@@ -654,19 +687,14 @@ export async function bindBaileysEvents({
       if (messageStore.size > 600) messageStore.delete(messageStore.keys().next().value);
       if (type !== "notify") continue;
       trackMessage();
-      const message = buildMessageAdapter(sock, rawMessage);
-      void checkGroupLinks(sock, message).catch(error => logWarn(`Antilink: ${error.message}`));
-      void notifyAway(sock, message, config.prefix).catch(error => logWarn(`AFK: ${error.message}`));
-      const prompt = message.body.trim();
-      const isCommand = [config.prefix, ".", "!"].some(prefix => prefix && prompt.startsWith(prefix));
-      if (message.quotedId && prompt && !isCommand) {
-        try {
-          if (await handleAgentMessage({ sock, message, prompt, quotedOnly: true })) continue;
-        } catch (error) {
-          logWarn(`Agente: ${error.message}`);
-        }
-      }
-      await handleCommand(message, client);
+      const chat = getMessageDestination(sock, rawMessage);
+      const task = (pendingChats.get(chat) || Promise.resolve())
+        .then(() => { if (!closed) return processMessage(buildMessageAdapter(sock, rawMessage)); })
+        .catch(error => logWarn(`Mensaje: ${error.message}`))
+        .finally(() => {
+          if (pendingChats.get(chat) === task) pendingChats.delete(chat);
+        });
+      pendingChats.set(chat, task);
     }
   });
 

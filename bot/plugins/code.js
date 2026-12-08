@@ -1,4 +1,6 @@
 import QRCode from "qrcode";
+import { isJidGroup } from "@whiskeysockets/baileys";
+import { senderIds } from "../utils/chatFeatures.js";
 import { startSubbot, stopSubbot } from "../utils/subbotManager.js";
 import { isPrivatePairingChat, normalizePairingPhone, senderPairingPhone } from "../utils/pairingPhone.js";
 
@@ -16,6 +18,19 @@ export default {
     const input = (stop || qr ? args.slice(1) : args).join(" ").trim();
     const usage = `${command}${stop ? " stop" : qr ? " qr" : ""} ${example}`;
     if (!isPrivatePairingChat(message.from)) {
+      if (isJidGroup(message.from) && sock?.sendMessage) {
+        const ids = senderIds(sock, message).filter(isPrivatePairingChat);
+        const author = ids.find(id => id.endsWith("@s.whatsapp.net")) || ids[0];
+        if (author) {
+          try {
+            await sock.sendMessage(author, { text: `Hola. Podés pedir tu código de vinculación desde este chat privado. Mandame ${command}.` });
+            return;
+          } catch (error) {
+            console.warn("No se pudo enviar el aviso privado de .code:", error.message);
+          }
+        }
+        return message.reply(`Escribime por privado y mandá ${command} para pedir tu código de vinculación.`);
+      }
       return message.reply(`Usá este comando en un chat privado. Ejemplo: ${usage}`);
     }
 
@@ -39,12 +54,13 @@ export default {
         return message.reply("Subbot apagado correctamente.");
       }
 
-      await message.reply(qr ? "Preparando el QR…" :
-        "Solicitando el código a WhatsApp. Podés abrir Dispositivos vinculados → Vincular un dispositivo → Vincular con el número de teléfono.");
-      const result = await startSubbot({
+      const notice = message.reply(qr ? "Preparando el QR…" :
+        "Solicitando el código a WhatsApp. Podés abrir Dispositivos vinculados → Vincular un dispositivo → Vincular con el número de teléfono.")
+        .catch(() => {});
+      const [result] = await Promise.all([startSubbot({
         phone, mainClient: client, config, MessageMedia, fs, path, cacheDir,
         ownerChat: message.from, notifyOwner: true, pairingMode: qr ? "qr" : "code"
-      });
+      }), notice]);
 
       if (result.alreadyLinked || result.pairingCode === "YA_VINCULADO") {
         return message.reply("Ese número ya está vinculado como subbot.");
