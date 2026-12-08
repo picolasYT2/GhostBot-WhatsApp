@@ -203,7 +203,7 @@ function attachSubbotLifecycle({ sock, runtime, entry, mainClient, ownerChat, no
         touchEntry(entry, { status: "disconnected", pairingCode: "", error: reasonText });
         if (notifyOwner && codeWasIssued) {
           await notify(mainClient, ownerChat,
-            `WhatsApp cerró el intento de vínculo (${reasonText}). Pedí un código nuevo con .code.`);
+            `WhatsApp cerró el intento de vínculo (${reasonText}). Podés pedir un QR con .code qr +${entry.phone}.`);
         }
         return;
       }
@@ -261,6 +261,7 @@ async function bootSubbotRuntime({
     botName: `${config.botName || "Ghost-Bot"} Subbot`,
     authPath: config.authPath,
     isSubbot: true,
+    pairingMode,
     expectedQrPhone: pairingMode === "qr" ? normalizedPhone : undefined
   });
 

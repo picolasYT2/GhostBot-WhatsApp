@@ -1,3 +1,4 @@
+import { requestConfirmedPairingCode } from "./confirmedPairing.js";
 import { handleAgentMessage } from "./agentChat.js";
 import { checkGroupLinks, greetGroupMembers } from "./groupFeatures.js";
 import { notifyAway, timerSession } from "./chatFeatures.js";
@@ -471,7 +472,8 @@ export async function createBaileysSessionRuntime({
   botName = "Ghost-Bot",
   authPath = config.authPath,
   isSubbot = false,
-  expectedQrPhone
+  expectedQrPhone,
+  pairingMode
 }) {
   const runtime = detectRuntime();
   const authRoot = resolveAuthPath(authPath);
@@ -490,7 +492,9 @@ export async function createBaileysSessionRuntime({
   }
   const { version, isLatest } = await fetchLatestBaileysVersion();
 
-  const browser = isSubbot ? Browsers.windows("Chrome") : Browsers.ubuntu(botName);
+  const browser = isSubbot
+    ? (pairingMode === "code" && !state.creds.registered ? Browsers.macOS("Chrome") : Browsers.windows("Chrome"))
+    : Browsers.ubuntu(botName);
   const sock = makeWASocket({
     auth: {
       creds: state.creds,
@@ -550,7 +554,7 @@ export async function createBaileysSessionRuntime({
     isRegistered: state.creds.registered,
     async requestSubbotPairingCode(phone) {
       await pairingReady;
-      return sock.requestPairingCode(phone);
+      return requestConfirmedPairingCode(sock, phone, browser);
     },
     async getSubbotQr() {
       await pairingReady;

@@ -39,7 +39,8 @@ export default {
         return message.reply("Subbot apagado correctamente.");
       }
 
-      await message.reply("Iniciando subbot, esperá unos segundos…");
+      await message.reply(qr ? "Preparando el QR…" :
+        "Solicitando el código a WhatsApp. Podés abrir Dispositivos vinculados → Vincular un dispositivo → Vincular con el número de teléfono.");
       const result = await startSubbot({
         phone, mainClient: client, config, MessageMedia, fs, path, cacheDir,
         ownerChat: message.from, notifyOwner: true, pairingMode: qr ? "qr" : "code"
@@ -57,8 +58,9 @@ export default {
             image, caption: start + "\n*›* Escaneá el QR con ese WhatsApp desde otra pantalla."
           }));
         } else {
-          sent.push(await message.reply(start + "\n*›* Elegí *Vincular con el número de teléfono* e ingresá el código."));
-          sent.push(await message.reply(result.pairingCode.replace(/^(.{4})(.{4})$/, "$1-$2")));
+          const code = result.pairingCode.replace(/^(.{4})(.{4})$/, "$1-$2");
+          sent.push(await message.reply(start + "\n*›* Elegí *Vincular con el número de teléfono* e ingresá *" +
+            code + "* aunque no aparezca una notificación."));
         }
       } finally {
         if (sock?.sendMessage && sent.some(item => item?.key?.id)) {
@@ -71,7 +73,8 @@ export default {
       }
     } catch (error) {
       console.error("Error en code.js:", error);
-      return message.reply(`No pude completar el vínculo. ${error.message}`);
+      return message.reply(`No pude completar el vínculo. ${error.message}` +
+        (qr || stop ? "" : `\nTambién podés usar ${command} qr seguido del número.`));
     }
   }
 };
