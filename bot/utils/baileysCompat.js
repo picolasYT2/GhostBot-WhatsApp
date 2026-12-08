@@ -482,13 +482,14 @@ export async function createBaileysSessionRuntime({
   ensureDir(authRoot);
   ensureDir(sessionDir);
 
-  const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
-  if (isSubbot && state.creds.pairingCode && !state.creds.account) {
-    // Discard an incomplete pairing attempt while retaining the session's keys.
-    state.creds.registered = false;
-    delete state.creds.me;
-    delete state.creds.pairingCode;
-    await saveCreds();
+  let { state, saveCreds } = await useMultiFileAuthState(sessionDir);
+  if (isSubbot && !state.creds.registered && !state.creds.account &&
+      (pairingMode === "code" || state.creds.pairingCode) &&
+      fs.existsSync(path.join(sessionDir, "creds.json"))) {
+    // Request the push as a new companion when retrying an unfinished link.
+    fs.rmSync(sessionDir, { recursive: true, force: true });
+    ensureDir(sessionDir);
+    ({ state, saveCreds } = await useMultiFileAuthState(sessionDir));
   }
   const { version, isLatest } = await fetchLatestBaileysVersion();
 
@@ -554,6 +555,7 @@ export async function createBaileysSessionRuntime({
     isRegistered: state.creds.registered,
     async requestSubbotPairingCode(phone) {
       await pairingReady;
+      await sock.waitForSocketOpen();
       return requestConfirmedPairingCode(sock, phone, browser);
     },
     async getSubbotQr() {

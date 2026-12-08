@@ -9,6 +9,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.IBinder;
 import android.os.SystemClock;
 import java.io.BufferedReader;
@@ -21,16 +23,22 @@ import java.nio.file.Files;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public final class BotService extends Service {
     private static final String CHANNEL = "ghost_connection";
+    private static final String PAIRING_CHANNEL = "ghost_pairing";
+    private final Handler pairingHandler = new Handler(Looper.getMainLooper());
+    private final Map<String, Long> pairingNotices = new HashMap<>();
+    private final Runnable pairingPoll = this::checkPairingNotices;
     private static final Object INSTALL_LOCK = new Object();
     private static final ArrayDeque<String> LOG = new ArrayDeque<>();
     static volatile boolean running;
@@ -45,7 +53,7 @@ public final class BotService extends Service {
     private static volatile DuckLocal localDuck;
 
     static File botDirectory(Context context) {
-        return new File(context.getFilesDir(), "bot-v23");
+        return new File(context.getFilesDir(), "bot-v24");
     }
 
     static File workDirectory(Context context) {
@@ -93,7 +101,63 @@ public final class BotService extends Service {
         int token = ++generation;
         worker = new Thread(() -> execute(token, mode, phone), "ghost-node");
         worker.start();
+        pairingHandler.postDelayed(pairingPoll, 2500);
         return START_NOT_STICKY;
+    }
+
+    private static int noticeId(String phone) {
+        return 0x20000000 | (phone.hashCode() & 0x1fffffff);
+    }
+
+    private void checkPairingNotices() {
+        if (closing) return;
+        pairingHandler.postDelayed(pairingPoll, 2500);
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+
+        File snapshot = new File(workDirectory(this), "subbots.json");
+        if (!snapshot.isFile()) return;
+        try {
+            JSONArray subbots = new JSONObject(new String(
+                Files.readAllBytes(snapshot.toPath()), StandardCharsets.UTF_8)).optJSONArray("subbots");
+            if (subbots == null) return;
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            Map<String, Long> live = new HashMap<>();
+            for (int i = 0; i < subbots.length(); i++) {
+                JSONObject subbot = subbots.optJSONObject(i);
+                if (subbot == null || !"pairing_code_ready".equals(subbot.optString("status"))) continue;
+                String phone = subbot.optString("phone");
+                long changed = subbot.optLong("updatedAt");
+                long age = System.currentTimeMillis() - changed;
+                if (!phone.matches("[1-9][0-9]{7,14}") || age < 0 || age >= 60000) continue;
+                live.put(phone, changed);
+                if (Long.valueOf(changed).equals(pairingNotices.get(phone))) continue;
+
+                manager.createNotificationChannel(new NotificationChannel(PAIRING_CHANNEL,
+                    "Vinculación de subbots", NotificationManager.IMPORTANCE_HIGH));
+                PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                    PendingIntent.FLAG_IMMUTABLE);
+                Notification note = new Notification.Builder(this, PAIRING_CHANNEL)
+                    .setSmallIcon(R.drawable.ghost)
+                    .setContentTitle("Código de subbot listo")
+                    .setContentText("Revisá el chat de WhatsApp donde pediste .code.")
+                    .setContentIntent(open)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setTimeoutAfter(60000 - age)
+                    .setAutoCancel(true)
+                    .build();
+                manager.notify(noticeId(phone), note);
+                pairingNotices.put(phone, changed);
+            }
+            for (String phone : new ArrayList<>(pairingNotices.keySet())) {
+                if (live.containsKey(phone)) continue;
+                manager.cancel(noticeId(phone));
+                pairingNotices.remove(phone);
+            }
+        } catch (Exception ignored) {
+            // The engine may be starting or replacing its snapshot.
+        }
     }
 
     private void execute(int token, String mode, String phone) {
@@ -218,6 +282,10 @@ public final class BotService extends Service {
     @Override public void onDestroy() {
         closing = true;
         generation++;
+        pairingHandler.removeCallbacks(pairingPoll);
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        for (String phone : pairingNotices.keySet()) manager.cancel(noticeId(phone));
+        pairingNotices.clear();
         DuckLocal duck = localDuck;
         localDuck = null;
         if (duck != null) duck.close();

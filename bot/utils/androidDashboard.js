@@ -114,7 +114,7 @@ export function startAndroidDashboard() {
   const readPlan = () => readJson("channel-plan.json", {});
   const saveChannel = (state) => writeJson("channel-state.json", state);
   const getSnapshot = () => listSubbots().filter(({ phone }) => /^\d{8,15}$/.test(phone))
-    .map(({ phone, status }) => ({ phone, status }))
+    .map(({ phone, status, updatedAt }) => ({ phone, status, updatedAt }))
     .sort((a, b) => a.phone.localeCompare(b.phone));
   let syncPending = false;
   let deletePending = false;
