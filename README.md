@@ -84,7 +84,7 @@ Para vincular un subbot desde WhatsApp, mandá `.code` en privado. Si WhatsApp n
 
 Desde la versión 0.7.4, `.code` espera el primer QR de Baileys y después solicita un código usando el flujo de YukiBot-MD. `.qr` o `.code qr` envía un QR en un chat privado para mostrar en otra pantalla y escanear con el WhatsApp del número solicitado. Si WhatsApp no muestra tu número, usá `.qr <número con código de país>`. En grupos, `.qr` te indica por privado cómo pedir el QR. El bot intenta borrar sus mensajes de vínculo después de un minuto.
 
-`.ytmp4` y `.ytmp3` usan el servicio de conversión de [YtMP4](https://ytmp4.co.za/es). Aceptan un enlace o un nombre de YouTube. Si falla un servidor de descarga, el bot pide otra ruta al proveedor. Verifica el archivo recibido y prepara video H.264 con audio AAC para WhatsApp si hace falta.
+`.ytmp4` y `.play` descargan MP4 con [YTDownloader](https://ytdownloader.tech). `.play <búsqueda>` elige automáticamente el primer video de YouTube. Si YTDownloader falla, el bot prueba [VidsSave](https://vidssave.com). Para el acceso autorizado a su API, un operador puede definir `GHOST_VIDSSAVE_AUTH` en el entorno. Si ambos servicios rechazan la descarga, el bot pasa el enlace original para abrirlo en VidsSave. `.ytmp3` sigue usando YtMP4 para convertir audio.
 
 `.ig <enlace>` envía el contenido de publicaciones y reels públicos usando [Social Downloader](https://www.socialdownloader.space). `.pin gatos` busca y envía hasta cinco archivos con sus enlaces de descarga. `.pin <enlace>` también admite pines individuales de Pinterest y enlaces cortos de `pin.it`.
 

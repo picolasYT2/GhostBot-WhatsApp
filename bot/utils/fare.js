@@ -30,9 +30,9 @@ export function getVideoId(text = "") {
   );
 }
 
-export async function getYoutubeUrl(input) {
+export async function getYoutubeUrl(input, { searchText = false } = {}) {
   const normalized = normalizeYoutubeUrl(input);
-  const id = getVideoId(normalized);
+  const id = !searchText || isYoutubeUrl(normalized) ? getVideoId(normalized) : null;
 
   if (id) return `https://youtu.be/${id}`;
   if (isYoutubeUrl(normalized)) return normalized;

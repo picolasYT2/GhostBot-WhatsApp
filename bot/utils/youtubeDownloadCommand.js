@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getYoutubeUrl, sanitizeFileName } from "./fare.js";
+import { withYoutubeVideo } from "./youtubeVideoProviders.js";
 
 const inProgress = new Set();
 
@@ -25,13 +26,14 @@ async function downloadWithRetry(url, format, useFile) {
   }
 }
 
-export function youtubeDownloadCommand(format, aliases) {
-  const name = `yt${format}`;
+export function youtubeDownloadCommand(format, aliases, name = `yt${format}`) {
   const isVideo = format === "mp4";
+  const isPlay = name === "play";
   const mimetype = isVideo ? "video/mp4" : "audio/mpeg";
   return {
-    name, aliases, category: "download",
-    description: isVideo ? "Descarga un video de YouTube en MP4." : "Descarga el audio de YouTube en MP3.",
+    name, aliases, category: isPlay ? "search" : "download",
+    description: isPlay ? "Busca en YouTube y descarga el primer video en MP4."
+      : isVideo ? "Descarga un video de YouTube en MP4." : "Descarga el audio de YouTube en MP3.",
 
     async execute({ message, args, config, commandPrefix, MessageMedia, sock, client }) {
       const text = args.join(" ").trim();
@@ -42,9 +44,9 @@ export function youtubeDownloadCommand(format, aliases) {
       }
       inProgress.add(message.from);
       try {
-        const url = await getYoutubeUrl(text);
+        const url = await getYoutubeUrl(text, { searchText: isPlay });
         await message.reply(`Preparando ${format.toUpperCase()}…`);
-        await downloadWithRetry(url, format, async ({ file, title }) => {
+        const deliver = async ({ file, title }) => {
           const filename = `${sanitizeFileName(title.replace(/[\u0000-\u001f\u007f]/g, ""))}.${format}`;
           const socket = sock || client?.sock;
           if (socket?.sendMessage) {
@@ -56,10 +58,12 @@ export function youtubeDownloadCommand(format, aliases) {
           }
           const media = new MessageMedia(mimetype, (await readFile(file)).toString("base64"), filename);
           await message.reply(media, undefined, isVideo ? { caption: filename } : { sendAudioAsVoice: false });
-        });
+        };
+        if (isVideo) await withYoutubeVideo(url, deliver);
+        else await downloadWithRetry(url, format, deliver);
       } catch (error) {
         const detail = error.message || "";
-        const response = /^(?:YtMP4|El archivo|No se encontro)/.test(detail) ? detail
+        const response = /^(?:YtMP4|YTDownloader|El archivo|No se encontro|No encontré)/.test(detail) ? detail
           : "No pude descargar o preparar el archivo. Probá con un video más corto o volvé a intentar.";
         await message.reply(response);
       } finally {
