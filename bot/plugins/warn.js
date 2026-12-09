@@ -1,71 +1,42 @@
-import fs from "fs";
-import path from "path";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { adminFor, identities, memberTag, requireAdmin, resolveGroupMember } from "../utils/groupFeatures.js";
 
-const WARN_FILE = path.resolve("./data/warns.json");
+const warningsFile = resolve("data/warns.json");
 
-function loadWarns() {
-  if (!fs.existsSync(WARN_FILE)) return {};
-  return JSON.parse(fs.readFileSync(WARN_FILE));
-}
-
-function saveWarns(data) {
-  fs.writeFileSync(WARN_FILE, JSON.stringify(data, null, 2));
-}
-
-export default {
-  name: "warn",
-  description: "Advertir a un usuario",
-
-  async execute({ message }) {
-    try {
-      const chat = await message.getChat();
-
-      if (!chat.isGroup) {
-        return await message.reply("❌ Solo en grupos.");
+function warningCommand(name, aliases, description, change) {
+  return {
+    name, aliases, category: "group", description,
+    async execute({ message, sock, args }) {
+      const group = await requireAdmin(sock, message);
+      if (!group) return;
+      const member = await resolveGroupMember(group, message, sock);
+      if (!member) return;
+      const ids = identities(member);
+      if (change > 0 && adminFor(group, ids)) return message.reply("No se puede advertir a un administrador con este comando.");
+      const store = existsSync(warningsFile) ? JSON.parse(readFileSync(warningsFile, "utf8")) : {};
+      const warnings = store[message.from] || {};
+      const count = Object.entries(warnings).reduce((total, [id, value]) =>
+        total + (ids.includes(identities({ id })[0]) && Number.isSafeInteger(value) && value > 0 ? value : 0), 0);
+      const next = Math.max(0, count + change);
+      if (change && next !== count) {
+        for (const id of Object.keys(warnings)) if (ids.includes(identities({ id })[0])) delete warnings[id];
+        if (next) warnings[ids[0]] = next;
+        store[message.from] = warnings;
+        mkdirSync(dirname(warningsFile), { recursive: true });
+        writeFileSync(warningsFile + ".tmp", JSON.stringify(store), { mode: 0o600 });
+        renameSync(warningsFile + ".tmp", warningsFile);
       }
-
-      let userId;
-
-      if (message.mentionedIds.length > 0) {
-        userId = message.mentionedIds[0];
-      } else if (message.hasQuotedMsg) {
-        const quoted = await message.getQuotedMessage();
-        userId = quoted.author || quoted.from;
-      }
-
-      if (!userId) {
-        return await message.reply("❌ Mencioná a alguien.");
-      }
-
-      const warns = loadWarns();
-
-      if (!warns[chat.id._serialized]) {
-        warns[chat.id._serialized] = {};
-      }
-
-      if (!warns[chat.id._serialized][userId]) {
-        warns[chat.id._serialized][userId] = 0;
-      }
-
-      warns[chat.id._serialized][userId]++;
-
-      const count = warns[chat.id._serialized][userId];
-
-      saveWarns(warns);
-
-      let msg = `⚠️ Advertencia para @${userId.split("@")[0]}\n\nTotal: ${count}/3`;
-
-      if (count >= 3) {
-        msg += `\n\n🚨 Última advertencia!`;
-      }
-
-      await message.reply(msg, null, {
-        mentions: [userId]
-      });
-
-    } catch (err) {
-      console.error("❌ ERROR WARN:", err);
-      await message.reply("⚠️ Error al advertir.");
+      const reason = change > 0 ? args.filter(arg => !arg.startsWith("@")).join(" ").slice(0, 300) : "";
+      const action = change > 0 ? "⚠️ Advertencia" : change < 0 && count ? "Advertencia quitada" : "Advertencias";
+      const text = `${action} · ${memberTag(member.id)}\nTotal: ${next}${reason ? "\nMotivo: " + reason : ""}`;
+      return message.reply(text, null, { mentions: [member.id] });
     }
-  }
-};
+  };
+}
+
+export default [
+  warningCommand("warn", ["advert", "advertir"], "Advierte a un integrante. Podés indicar el motivo.", 1),
+  warningCommand("warns", ["advertencias"], "Consulta las advertencias de un integrante.", 0),
+  warningCommand("unwarn", ["quitaradvert"], "Quita una advertencia a un integrante.", -1)
+];

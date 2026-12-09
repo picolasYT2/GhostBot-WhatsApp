@@ -1,26 +1,7 @@
 import { isJidGroup } from "@whiskeysockets/baileys";
 import { communityScope, readCommunity, updateCommunity } from "../utils/communityState.js";
-import { adminFor, botIds, groupAdmins, identities, memberTag } from "../utils/groupFeatures.js";
+import { adminFor, groupAdmins, identities, memberTag, requireAdmin } from "../utils/groupFeatures.js";
 import { setGroupPromo } from "../utils/groupPromos.js";
-
-async function requireAdmin(sock, message, needsBotAdmin = false) {
-  if (!isJidGroup(message.from)) {
-    await message.reply("Usá este comando en un grupo.");
-    return null;
-  }
-  const group = await sock.groupMetadata(message.from);
-  const bot = botIds(sock);
-  const sender = message.fromMe ? bot : identities({ id: message.author, lid: message.key?.participantAlt });
-  if (!adminFor(group, sender)) {
-    await message.reply("Solo los administradores del grupo pueden hacer este cambio.");
-    return null;
-  }
-  if (needsBotAdmin && !adminFor(group, bot)) {
-    await message.reply("Ghost Bot también tiene que ser administrador del grupo.");
-    return null;
-  }
-  return group;
-}
 
 function greetingCommand(name, field, defaultText, description) {
   return {
@@ -51,7 +32,7 @@ function greetingCommand(name, field, defaultText, description) {
 
 function announcementCommand(name, close) {
   return {
-    name, category: "group",
+    name, aliases: close ? ["close"] : ["open"], category: "group",
     description: close ? "Deja el envío de mensajes solo para administradores." : "Habilita los mensajes de todos los integrantes.",
     async execute({ message, sock }) {
       const group = await requireAdmin(sock, message, true);

@@ -5,6 +5,7 @@ import { moderateGroupLanguage } from "./groupModeration.js";
 import { requestConfirmedPairingCode } from "./confirmedPairing.js";
 import { handleAgentMessage } from "./agentChat.js";
 import { checkGroupLinks, greetGroupMembers } from "./groupFeatures.js";
+import { enforceGroupMute } from "./groupMute.js";
 import { notifyAway, timerSession } from "./chatFeatures.js";
 import { getMenuPollMessage, handleMenuPollUpdates } from "./menuPoll.js";
 import { trackMessage } from "./androidStats.js";
@@ -658,6 +659,10 @@ export async function bindBaileysEvents({
   const pendingChats = new Map();
 
   async function processMessage(message) {
+    if (await enforceGroupMute(sock, message).catch(error => {
+      logWarn(`Silencio de grupo: ${error.message}`);
+      return false;
+    })) return;
     void checkGroupLinks(sock, message).catch(error => logWarn(`Antilink: ${error.message}`));
     void notifyAway(sock, message, config.prefix).catch(error => logWarn(`AFK: ${error.message}`));
     const prompt = message.body.trim();

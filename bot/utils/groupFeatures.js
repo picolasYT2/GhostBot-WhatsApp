@@ -20,6 +20,42 @@ export function botIds(sock) {
   return [...identities(sock.user), ...identities(sock.authState?.creds?.me)];
 }
 
+export function senderIds(message, sock) {
+  return message.fromMe ? botIds(sock) : identities({
+    id: message.author, pn: message.key?.participantAlt
+  });
+}
+
+export async function requireAdmin(sock, message, needsBotAdmin = false) {
+  if (!isJidGroup(message.from)) {
+    await message.reply("Usá este comando en un grupo.");
+    return null;
+  }
+  const group = await sock.groupMetadata(message.from);
+  if (!adminFor(group, senderIds(message, sock))) {
+    await message.reply("Solo los administradores del grupo pueden hacer este cambio.");
+    return null;
+  }
+  if (needsBotAdmin && !adminFor(group, botIds(sock))) {
+    await message.reply("Ghost Bot también tiene que ser administrador del grupo.");
+    return null;
+  }
+  return group;
+}
+
+export async function resolveGroupMember(group, message, sock) {
+  const mention = message.mentionedIds?.[0];
+  const quoted = !mention && message.hasQuotedMsg
+    ? await message.getQuotedMessage().catch(() => null) : null;
+  const candidates = mention ? identities({ id: mention }) : quoted ? senderIds(quoted, sock) : [];
+  const member = group.participants.find(item => identities(item).some(id => candidates.includes(id)));
+  if (!member) {
+    await message.reply(candidates.length ? "No encontré a esa persona en el grupo." : "Mencioná a alguien o respondé a su mensaje.");
+    return null;
+  }
+  return member;
+}
+
 export function memberTag(jid) {
   return "@" + jid.split("@")[0];
 }
