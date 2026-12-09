@@ -3,6 +3,7 @@ import path from "node:path";
 import { JimpMime } from "jimp";
 import { getSubbot, listSubbots, stopSubbot } from "./subbotManager.js";
 import { readProfilePhoto } from "./profilePhoto.js";
+import { syncOfficialGroup } from "./officialGroup.js";
 import config from "../config.js";
 
 const directory = process.env.GHOST_ANDROID_STATE;
@@ -112,11 +113,13 @@ async function applySubbotDeletion() {
 export function startAndroidDashboard() {
   if (!directory) return;
   const readPlan = () => readJson("channel-plan.json", {});
+  const readGroupPlan = () => readJson("group-plan.json", {});
   const saveChannel = (state) => writeJson("channel-state.json", state);
   const getSnapshot = () => listSubbots().filter(({ phone }) => /^\d{8,15}$/.test(phone))
     .map(({ phone, status, updatedAt }) => ({ phone, status, updatedAt }))
     .sort((a, b) => a.phone.localeCompare(b.phone));
   let syncPending = false;
+  let groupPending = false;
   let deletePending = false;
   const heartbeat = () => {
     const subbots = getSnapshot();
@@ -125,14 +128,28 @@ export function startAndroidDashboard() {
       deletePending = true;
       applySubbotDeletion().catch(() => {}).finally(() => { deletePending = false; });
     }
-    if (syncPending) return;
-    syncPending = true;
-    const plan = readPlan();
     const ready = subbots.filter(({ status }) => status === "ready")
       .map(({ phone }) => ({
         phone, sock: getSubbot(phone)?.sock,
         connected() { return getSubbot(phone)?.status === "ready" && getSubbot(phone)?.sock === this.sock; }
       })).filter(({ sock }) => sock);
+    if (!groupPending) {
+      const groupPlan = readGroupPlan();
+      if (groupPlan.enabled) {
+        groupPending = true;
+        syncOfficialGroup({
+          plan: groupPlan, state: readJson("group-state.json", {}),
+          ready, save: state => writeJson("group-state.json", state),
+          isCurrent: () => {
+            const current = readGroupPlan();
+            return current.enabled && current.revision === groupPlan.revision;
+          }
+        }).catch(() => {}).finally(() => { groupPending = false; });
+      }
+    }
+    if (syncPending) return;
+    syncPending = true;
+    const plan = readPlan();
     const nextAvatar = ready.find(({ phone }) => (avatarChecks.get(phone) || 0) <= Date.now());
     const avatar = nextAvatar ? updateAvatar(nextAvatar.phone) : Promise.resolve();
     Promise.allSettled([

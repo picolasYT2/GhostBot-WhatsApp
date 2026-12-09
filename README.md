@@ -58,7 +58,9 @@ Las reglas, los mensajes de bienvenida y despedida, el ajuste antilink y los pun
 
 ## Actualizaciones del motor
 
-Cada vez que arrancás el bot desde el APK 0.9.4 o 0.9.5, la app comprueba el paquete de actualización en `picolasYT2/GhostBot-WhatsApp`, rama `main`, ruta `updates/latest-android-25.json`. Verifica la firma del mantenedor y usa la revisión más nueva compatible. Sin red, usa la revisión verificada que ya tiene o el motor incluido en el APK. El estado de WhatsApp y la configuración siguen en los directorios privados de la app.
+Cada vez que arrancás el bot desde el APK 0.9.4 o posterior, la app comprueba el paquete de actualización en `picolasYT2/GhostBot-WhatsApp`, rama `main`, ruta `updates/latest-android-25.json`. Verifica la firma del mantenedor y usa la revisión más nueva compatible. Sin red, usa la revisión verificada que ya tiene o el motor incluido en el APK. El estado de WhatsApp y la configuración siguen en los directorios privados de la app.
+
+En el Panel 0.9.6, **Configurar grupo oficial** guarda una invitación de WhatsApp. Los subbots vinculados la usan al conectarse. El panel muestra cuántos se unieron y cuántos esperan aprobación.
 
 En el Panel 0.9.5, **Borrar sesión del bot principal** detiene el motor, borra las credenciales locales del bot principal y vuelve a mostrar las opciones de vinculación por QR o número. El vínculo viejo se puede quitar desde **Dispositivos vinculados** en WhatsApp.
 

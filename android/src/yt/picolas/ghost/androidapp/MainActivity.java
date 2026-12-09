@@ -75,7 +75,7 @@ public final class MainActivity extends Activity {
     private ScrollView scroller;
     private TextView status, detail, logs, startQr, startCode, stop, remove, count, pairTitle, pairCode;
     private TextView startControl, stopControl, uptime, activityTitle;
-    private TextView messageCount, commandCount, ramCount, pluginCount, subbotCount, channelDetail, aiDetail;
+    private TextView messageCount, commandCount, ramCount, pluginCount, subbotCount, channelDetail, groupDetail, aiDetail;
     private LinearLayout controls, uptimePanel;
     private String renderedStage = "";
     private String renderedSubbots;
@@ -324,6 +324,13 @@ public final class MainActivity extends Activity {
         add(channel, button("Configurar canal", false, this::askChannel), 12);
         add(dashboard, channel, 13);
 
+        LinearLayout group = card();
+        add(group, label("Grupo oficial", 20, white, true), 0);
+        groupDetail = label("", 14, muted, false);
+        add(group, groupDetail, 7);
+        add(group, button("Configurar grupo oficial", false, () -> askAutomaticLink(true)), 12);
+        add(dashboard, group, 13);
+
         LinearLayout ai = card();
         add(ai, label("Inteligencia artificial", 20, white, true), 0);
         aiDetail = label("", 14, muted, false);
@@ -371,11 +378,11 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void saveChannel(String url, boolean enabled) throws Exception {
+    private void saveAutomaticLink(String filename, String url, boolean enabled) throws Exception {
         File work = BotService.workDirectory(this);
         Files.createDirectories(work.toPath());
-        File target = new File(work, "channel-plan.json");
-        File temporary = new File(work, "channel-plan.json.tmp");
+        File target = new File(work, filename);
+        File temporary = new File(work, filename + ".tmp");
         JSONObject plan = new JSONObject().put("url", url).put("enabled", enabled)
             .put("revision", UUID.randomUUID().toString());
         Files.write(temporary.toPath(), plan.toString().getBytes(StandardCharsets.UTF_8));
@@ -383,31 +390,41 @@ public final class MainActivity extends Activity {
     }
 
     private void askChannel() {
-        JSONObject plan = json(new File(BotService.workDirectory(this), "channel-plan.json"));
+        askAutomaticLink(false);
+    }
+
+    private void askAutomaticLink(boolean group) {
+        String filename = group ? "group-plan.json" : "channel-plan.json";
+        JSONObject plan = json(new File(BotService.workDirectory(this), filename));
         EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setSingleLine(true);
-        input.setHint("https://whatsapp.com/channel/…");
+        input.setHint(group ? "https://chat.whatsapp.com/…" : "https://whatsapp.com/channel/…");
         input.setText(plan.optString("url"));
         LinearLayout frame = stack();
         frame.setPadding(dp(23), dp(10), dp(23), 0);
         frame.addView(input);
-        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle("Seguimiento automático")
-            .setMessage("Los subbots vinculados seguirán este canal cuando se conecten.")
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(group ? "Grupo oficial" : "Seguimiento automático")
+            .setMessage(group
+                ? "Los subbots vinculados usarán esta invitación al conectarse. Si el grupo requiere aprobación, un administrador tendrá que aceptar la solicitud."
+                : "Los subbots vinculados seguirán este canal cuando se conecten.")
             .setView(frame).setNegativeButton("Cancelar", null).setPositiveButton("Activar", null);
         if (plan.optBoolean("enabled")) builder.setNeutralButton("Desactivar", (dialog, item) -> {
-            try { saveChannel(plan.optString("url"), false); update(); }
+            try { saveAutomaticLink(filename, plan.optString("url"), false); update(); }
             catch (Exception error) { Toast.makeText(this, "No se pudo guardar el ajuste.", Toast.LENGTH_SHORT).show(); }
         });
         AlertDialog dialog = builder.create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             String url = input.getText().toString().trim();
-            if (url.length() > 512 || !CHANNEL.matcher(url).matches()) {
-                input.setError("Pegá un enlace de canal de WhatsApp válido");
+            boolean valid = group
+                ? url.matches("https://chat\\.whatsapp\\.com/[A-Za-z0-9_-]{16,64}/?(?:[?#].*)?")
+                : CHANNEL.matcher(url).matches();
+            if (url.length() > 512 || !valid) {
+                input.setError(group ? "Pegá una invitación de grupo de WhatsApp válida" : "Pegá un enlace de canal de WhatsApp válido");
                 return;
             }
-            try { saveChannel(url, true); dialog.dismiss(); update(); }
-            catch (Exception error) { input.setError("No se pudo guardar el canal"); }
+            try { saveAutomaticLink(filename, url, true); dialog.dismiss(); update(); }
+            catch (Exception error) { input.setError("No se pudo guardar el ajuste"); }
         }));
         dialog.show();
     }
@@ -575,6 +592,35 @@ public final class MainActivity extends Activity {
             }).show();
     }
 
+    private void updateOfficialGroup(File work, Map<String, String> entries) {
+        JSONObject plan = json(new File(work, "group-plan.json"));
+        if (!plan.optBoolean("enabled")) {
+            groupDetail.setText("Unión automática desactivada.");
+            return;
+        }
+        JSONObject state = json(new File(work, "group-state.json"));
+        if (!plan.optString("revision").equals(state.optString("revision")) || state.optString("name").isEmpty()) {
+            groupDetail.setText(plan.optString("revision").equals(state.optString("revision"))
+                && !state.optString("error").isEmpty() ? state.optString("error")
+                : "Grupo configurado. Se aplicará cuando se conecten los subbots.");
+            return;
+        }
+        JSONObject results = state.optJSONObject("results");
+        int joined = 0;
+        int approval = 0;
+        int failed = 0;
+        if (results != null) for (String phone : entries.keySet()) {
+            switch (results.optString(phone)) {
+                case "joined": joined++; break;
+                case "approval": approval++; break;
+                case "error": failed++; break;
+            }
+        }
+        groupDetail.setText(state.optString("name") + "\n" + joined + " unidos · " + approval
+            + " esperando aprobación · " + failed + " con error · "
+            + (entries.size() - joined - approval - failed) + " pendientes");
+    }
+
     private void updateDashboard(boolean active) {
         File work = BotService.workDirectory(this);
         JSONObject plan = json(new File(work, "channel-plan.json"));
@@ -619,6 +665,7 @@ public final class MainActivity extends Activity {
                 .append(new File(work, "avatars/" + phone + ".jpg").lastModified()).append(';');
         }
         subbotCount.setText(connected + " conectados · " + entries.size() + " en total");
+        updateOfficialGroup(work, entries);
         String summary = following + " siguiendo · " + failed + " con error";
         channelDetail.setText(!enabled ? "Seguimiento automático desactivado."
             : !error.isEmpty() ? error
