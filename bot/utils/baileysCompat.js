@@ -6,6 +6,7 @@ import { requestConfirmedPairingCode } from "./confirmedPairing.js";
 import { handleAgentMessage } from "./agentChat.js";
 import { checkGroupLinks, greetGroupMembers } from "./groupFeatures.js";
 import { enforceGroupMute } from "./groupMute.js";
+import { enqueueDownload } from "./downloadQueue.js";
 import { notifyAway, timerSession } from "./chatFeatures.js";
 import { getMenuPollMessage, handleMenuPollUpdates } from "./menuPoll.js";
 import { trackMessage } from "./androidStats.js";
@@ -666,7 +667,8 @@ export async function bindBaileysEvents({
     void checkGroupLinks(sock, message).catch(error => logWarn(`Antilink: ${error.message}`));
     void notifyAway(sock, message, config.prefix).catch(error => logWarn(`AFK: ${error.message}`));
     const prompt = message.body.trim();
-    const isCommand = Boolean(getCommandPrefix(prompt, config.prefix));
+    const prefix = getCommandPrefix(prompt, config.prefix);
+    const isCommand = Boolean(prefix);
     if (!isCommand) {
       void moderateGroupLanguage(sock, message).catch(error => logWarn(`Moderación: ${error.message}`));
     }
@@ -678,6 +680,11 @@ export async function bindBaileysEvents({
       }
     }
     if (prompt && !isCommand && await answerBotQuestion(message, client.commands, config.prefix || ".")) return;
+    const command = prefix && client.commands.get(prompt.slice(prefix.length).trim().split(/\s+/, 1)[0].toLowerCase());
+    if (command?.category === "download" || command?.name === "play") {
+      enqueueDownload(() => { if (!closed) return handleCommand(message, client); });
+      return;
+    }
     await handleCommand(message, client);
   }
 

@@ -14,6 +14,6 @@ export default {
       try { args = [decodeURIComponent(slug)]; }
       catch { args = [slug]; }
     }
-    return menu.execute({ ...context, args, pollMode: true });
+    return menu.execute({ ...context, args });
   }
 };

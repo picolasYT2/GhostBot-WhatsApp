@@ -1,6 +1,6 @@
 # Ghost Bot Android 0.9.1 por Picolas
 
-Integración de Ghost-BOT-BETA, revisión 5b5cdaa, con Baileys 7.1.1. APK para Android ARM64. Los comandos .menu y .menu2 abren las categorías con un botón de WhatsApp. El menú muestra la foto del perfil con un logo local disponible como respaldo. El menú envía la lista en un mensaje normal y ofrece los botones en un mensaje adicional. El comando .as crea stickers con audio.
+Integración de Ghost-BOT-BETA, revisión 5b5cdaa, con Baileys 7.1.1. APK para Android ARM64. En los grupos, .menu y .menu2 muestran el botón de categorías en el mismo mensaje y usan la foto del perfil o un logo local. En privado envían el menú en texto. El comando .as crea stickers con audio.
 
 ## Panel Android
 
@@ -41,7 +41,7 @@ Escribí `.crearimagen un fantasma viendo una aurora boreal` en WhatsApp. Tambi�
 
 `.ai` edita un único mensaje de carga y lo reemplaza por la primera parte de la respuesta. Convierte tablas y sugerencias al formato de WhatsApp y adjunta las imágenes disponibles si el servidor devuelve archivos o enlaces compatibles. La prueba de invitado incluye una imagen real de la Nebulosa de Orión que Gemini devolvió como referencia de un adjunto.
 
-`.menu2` muestra el menú de texto y envía una encuesta nativa para seleccionar una categoría. El bot responde al voto de la encuesta y admite también el comando escrito, por ejemplo `.menu2 media`. La encuesta dura 30 minutos o hasta que se reinicie el bot.
+`.menu2` usa el mismo formato de `.menu` y admite el nombre de la categoría, por ejemplo `.menu2 media`.
 
 ## Destino de las respuestas
 
@@ -87,6 +87,8 @@ Para vincular un subbot desde WhatsApp, mandá `.code` en privado. Si WhatsApp n
 Desde la versión 0.7.4, `.code` espera el primer QR de Baileys y después solicita un código usando el flujo de YukiBot-MD. `.qr` o `.code qr` envía un QR en un chat privado para mostrar en otra pantalla y escanear con el WhatsApp del número solicitado. Si WhatsApp no muestra tu número, usá `.qr <número con código de país>`. En grupos, `.qr` te indica por privado cómo pedir el QR. El bot intenta borrar sus mensajes de vínculo después de un minuto.
 
 `.ytmp4` y `.play` descargan MP4 con [YTDownloader](https://ytdownloader.tech). `.play <búsqueda>` elige automáticamente el primer video de YouTube. Si YTDownloader falla, el bot prueba [VidsSave](https://vidssave.com). Para el acceso autorizado a su API, un operador puede definir `GHOST_VIDSSAVE_AUTH` en el entorno. Si ambos servicios rechazan la descarga, el bot pasa el enlace original para abrirlo en VidsSave. `.ytmp3` sigue usando YtMP4 para convertir audio.
+
+`.mp4` es un alias de `.ytmp4`. Las descargas de YouTube muestran una ficha con título, canal, duración, vistas, publicación y enlace. El bot procesa dos descargas en paralelo y deja los pedidos adicionales en cola.
 
 `.ig <enlace>` envía el contenido de publicaciones y reels públicos usando [Social Downloader](https://www.socialdownloader.space). `.pin gatos` busca hasta cinco archivos y los envía en un álbum de WhatsApp con sus enlaces de descarga. `.pin <enlace>` también admite pines individuales de Pinterest y enlaces cortos de `pin.it`.
 

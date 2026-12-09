@@ -1,4 +1,3 @@
-import { sendMenuPoll } from "../utils/menuPoll.js";
 import { readFile } from "node:fs/promises";
 import { generateWAMessageFromContent, getDevice, isJidGroup, prepareWAMessageMedia } from "@whiskeysockets/baileys";
 import { JimpMime } from "jimp";
@@ -84,10 +83,12 @@ async function optionalMenuPhoto(sock) {
   }
 }
 
-async function sendInteractiveMenu(sock, jid, { title, button, buttonHint }) {
+async function sendInteractiveMenu(sock, message, { title, button, groupText, showPhoto }) {
+  const jid = message.from;
+  const photo = showPhoto ? await optionalMenuPhoto(sock) : null;
   const interactiveMessage = {
-    header: { title, hasMediaAttachment: false },
-    body: { text: buttonHint },
+    header: { title, hasMediaAttachment: Boolean(photo), ...(photo ? { imageMessage: photo } : {}) },
+    body: { text: groupText },
     nativeFlowMessage: { buttons: [button], messageVersion: 1 }
   };
   const content = {
@@ -98,7 +99,8 @@ async function sendInteractiveMenu(sock, jid, { title, button, buttonHint }) {
       }
     }
   };
-  const generated = generateWAMessageFromContent(jid, content, { userJid: sock.user.id });
+  const quoted = !message.fromMe && message.raw?.key?.remoteJid === jid ? message.raw : undefined;
+  const generated = generateWAMessageFromContent(jid, content, { userJid: sock.user.id, quoted });
   const additionalNodes = [{
     tag: "biz", attrs: {}, content: [{
       tag: "interactive", attrs: { type: "native_flow", v: "1" }, content: [{
@@ -106,7 +108,6 @@ async function sendInteractiveMenu(sock, jid, { title, button, buttonHint }) {
       }]
     }]
   }];
-  if (!isJidGroup(jid)) additionalNodes.push({ tag: "bot", attrs: { biz_bot: "1" } });
   return sock.relayMessage(jid, generated.message, { messageId: generated.key.id, additionalNodes });
 }
 
@@ -149,30 +150,14 @@ function commandList(title, description, commands, prefix) {
 }
 
 async function replyMenu({ socket, message }, menu) {
-  const fallback = menu.text;
-  let sent = false;
-  if (menu.showPhoto) {
-    const image = await optionalMenuPhoto(socket);
-    if (image) {
-      try {
-        const caption = fallback.length <= 980 ? fallback : menu.intro;
-        const content = { imageMessage: { ...image, caption } };
-        const outgoing = generateWAMessageFromContent(message.from, content, { userJid: socket.user.id });
-        await socket.relayMessage(message.from, outgoing.message, { messageId: outgoing.key.id });
-        sent = caption === fallback;
-      } catch (error) {
-        console.warn("Menú con foto:", error.message);
-      }
+  if (isJidGroup(message.from) && socket?.user?.id && socket.relayMessage) {
+    try {
+      return await sendInteractiveMenu(socket, message, menu);
+    } catch (error) {
+      console.warn("Menú interactivo:", error.message);
     }
   }
-  if (!sent) await message.reply(fallback);
-
-  // The client can silently omit an accepted native-flow message, including in
-  // the linked account's self-chat. Send controls after the readable menu.
-  if (menu.button && socket?.user?.id && socket.relayMessage) {
-    void sendInteractiveMenu(socket, message.from, menu)
-      .catch((error) => console.warn("Botones del menú:", error.message));
-  }
+  return message.reply(menu.text);
 }
 
 const menu = {
@@ -181,7 +166,7 @@ const menu = {
   category: "main",
   description: "Muestra los comandos por categoría.",
 
-  async execute({ client, message, args, config, sock, commandPrefix, pollMode = false }) {
+  async execute({ client, message, args, config, sock, commandPrefix }) {
     const socket = sock || client.sock;
     const prefix = commandPrefix || config.prefix || "!";
     const categories = groupCommands(client);
@@ -195,12 +180,12 @@ const menu = {
       const commands = categories.get(category);
       const [title, description] = categoryInfo[category] || [category, "Comandos"];
       const intro = menuIntroduction({ message, client, config, prefix, title, total: commands.length });
+      const listing = commandList(title, description, commands, prefix);
       return replyMenu({ socket, message }, {
-        title, intro,
-        text: [intro, commandList(title, description, commands, prefix),
-          `> Volvé con ${prefix}${pollMode ? "menu2" : "menu"}.`].join("\n\n"),
-        buttonHint: "Volvé al inicio para elegir otra categoría.",
-        button: pollMode ? null : {
+        title,
+        text: [intro, listing, `> Volvé con ${prefix}menu.`].join("\n\n"),
+        groupText: listing.length <= 1000 ? listing : commands.map(command => `• ${prefix}${command.name}`).join("\n"),
+        button: {
           name: "quick_reply",
           buttonParamsJson: JSON.stringify({ display_text: "Volver al menú", id: `${prefix}menu` })
         }
@@ -219,26 +204,18 @@ const menu = {
       const [title, description] = categoryInfo[slug] || [slug, "Comandos"];
       return commandList(title, description, categories.get(slug), prefix);
     });
-    await replyMenu({ socket, message }, {
+    const groupCategories = rows.map(row => `• ${row.title} · ${row.id}`).join("\n");
+    const groupText = `${intro}\n\n${groupCategories}`;
+    return replyMenu({ socket, message }, {
       title: config.botName || "Ghost Bot",
-      intro,
-      text: [intro, ...sections, `Para ver detalles: ${prefix}${pollMode ? "menu2" : "menu"} tools`].join("\n\n"),
+      text: [intro, ...sections, `Para ver detalles: ${prefix}menu tools`].join("\n\n"),
       showPhoto: true,
-      buttonHint: "Abrí la lista de categorías.",
-      button: pollMode ? null : {
+      groupText: groupText.length <= 1000 ? groupText : `Categorías del menú\n\n${groupCategories}`,
+      button: {
         name: "single_select",
         buttonParamsJson: JSON.stringify({ title: "Ver categorías", sections: [{ title: "Categorías", rows }] })
       }
     });
-    if (pollMode) {
-      try {
-        await sendMenuPoll(socket, message, rows, (slug) => menu.execute({
-          client, message, args: [slug], config, sock: socket, commandPrefix: prefix, pollMode: true
-        }));
-      } catch (error) {
-        console.warn("Encuesta del menú:", error.message);
-      }
-    }
   }
 };
 

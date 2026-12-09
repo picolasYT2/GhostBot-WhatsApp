@@ -1,10 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getYoutubeUrl, sanitizeFileName } from "./fare.js";
+import { getYoutubeTarget, sanitizeFileName } from "./fare.js";
 import { withYoutubeVideo } from "./youtubeVideoProviders.js";
-
-const inProgress = new Set();
 
 // Signed engine updates reuse the downloader already bundled with Android.
 const engine = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -26,6 +24,21 @@ async function downloadWithRetry(url, format, useFile) {
   }
 }
 
+function downloadDetails(video) {
+  const line = (value, fallback) => String(value || fallback).replace(/[\r\n*_~`]/g, " ").slice(0, 260);
+  const views = typeof video.views === "number" && Number.isFinite(video.views)
+    ? video.views.toLocaleString("en-US") : "N/D";
+  return [
+    `➩ Descargando › ${line(video.title, "Video de YouTube")}`,
+    "",
+    `> ❖ Canal › *${line(video.author?.name || video.author, "N/D")}*`,
+    `> ⴵ Duración › *${line(video.timestamp, "N/D")}*`,
+    `> ❀ Vistas › *${views}*`,
+    `> ✩ Publicado › *${line(video.ago || video.uploadDate, "N/D")}*`,
+    `> ❒ Enlace › *${video.url}*`
+  ].join("\n");
+}
+
 export function youtubeDownloadCommand(format, aliases, name = `yt${format}`) {
   const isVideo = format === "mp4";
   const isPlay = name === "play";
@@ -39,13 +52,10 @@ export function youtubeDownloadCommand(format, aliases, name = `yt${format}`) {
       const text = args.join(" ").trim();
       const command = `${commandPrefix || config?.prefix || "."}${name}`;
       if (!text) return message.reply(`Usá ${command} seguido de un enlace o un nombre de YouTube.`);
-      if (inProgress.has(message.from) || inProgress.size >= 2) {
-        return message.reply("Hay descargas en curso. Esperá un momento y volvé a probar.");
-      }
-      inProgress.add(message.from);
       try {
-        const url = await getYoutubeUrl(text, { searchText: isPlay });
-        await message.reply(`Preparando ${format.toUpperCase()}…`);
+        const target = await getYoutubeTarget(text, { searchText: isPlay });
+        const { url } = target;
+        await message.reply(downloadDetails(target));
         const deliver = async ({ file, title }) => {
           const filename = `${sanitizeFileName(title.replace(/[\u0000-\u001f\u007f]/g, ""))}.${format}`;
           const socket = sock || client?.sock;
@@ -66,8 +76,6 @@ export function youtubeDownloadCommand(format, aliases, name = `yt${format}`) {
         const response = /^(?:YtMP4|YTDownloader|El archivo|No se encontro|No encontré)/.test(detail) ? detail
           : "No pude descargar o preparar el archivo. Probá con un video más corto o volvé a intentar.";
         await message.reply(response);
-      } finally {
-        inProgress.delete(message.from);
       }
     }
   };

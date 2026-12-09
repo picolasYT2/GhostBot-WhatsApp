@@ -30,12 +30,23 @@ export function getVideoId(text = "") {
   );
 }
 
-export async function getYoutubeUrl(input, { searchText = false } = {}) {
+export async function getYoutubeTarget(input, { searchText = false } = {}) {
   const normalized = normalizeYoutubeUrl(input);
   const id = !searchText || isYoutubeUrl(normalized) ? getVideoId(normalized) : null;
 
-  if (id) return `https://youtu.be/${id}`;
-  if (isYoutubeUrl(normalized)) return normalized;
+  if (id) {
+    let timer;
+    try {
+      const metadata = await Promise.race([
+        searchYoutube({ videoId: id }).catch(() => null),
+        new Promise(resolve => { timer = setTimeout(resolve, 8_000).unref(); })
+      ]);
+      return { ...metadata, url: `https://youtube.com/watch?v=${id}` };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  if (isYoutubeUrl(normalized)) throw new Error("No encontré un enlace válido de YouTube.");
 
   const search = await searchYoutube(input);
   const video = search.videos?.[0] || search.all?.find((item) => item.type === "video");
@@ -44,7 +55,7 @@ export async function getYoutubeUrl(input, { searchText = false } = {}) {
     throw new Error("No se encontro un video valido de YouTube.");
   }
 
-  return normalizeYoutubeUrl(video.url);
+  return { ...video, url: normalizeYoutubeUrl(video.url) };
 }
 
 export function sanitizeFileName(name = "file") {
