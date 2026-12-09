@@ -86,7 +86,7 @@ Desde la versión 0.7.4, `.code` espera el primer QR de Baileys y después solic
 
 `.ytmp4` y `.play` descargan MP4 con [YTDownloader](https://ytdownloader.tech). `.play <búsqueda>` elige automáticamente el primer video de YouTube. Si YTDownloader falla, el bot prueba [VidsSave](https://vidssave.com). Para el acceso autorizado a su API, un operador puede definir `GHOST_VIDSSAVE_AUTH` en el entorno. Si ambos servicios rechazan la descarga, el bot pasa el enlace original para abrirlo en VidsSave. `.ytmp3` sigue usando YtMP4 para convertir audio.
 
-`.ig <enlace>` envía el contenido de publicaciones y reels públicos usando [Social Downloader](https://www.socialdownloader.space). `.pin gatos` busca y envía hasta cinco archivos con sus enlaces de descarga. `.pin <enlace>` también admite pines individuales de Pinterest y enlaces cortos de `pin.it`.
+`.ig <enlace>` envía el contenido de publicaciones y reels públicos usando [Social Downloader](https://www.socialdownloader.space). `.pin gatos` busca hasta cinco archivos y los envía en un álbum de WhatsApp con sus enlaces de descarga. `.pin <enlace>` también admite pines individuales de Pinterest y enlaces cortos de `pin.it`.
 
 ## DuckAPI en instalaciones de escritorio
 
