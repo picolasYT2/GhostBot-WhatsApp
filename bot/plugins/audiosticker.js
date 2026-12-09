@@ -12,7 +12,8 @@ import { animatedWebpToGif, convert, ffprobe, temporaryMedia } from '../utils/ff
 import { encodeBrandedSticker, stickerCredit } from '../utils/stickerBranding.js';
 
 const probe = promisify(execFile);
-const MAX_SECONDS = 25;
+const MAX_SECONDS = 120;
+const MAX_WEBP_BYTES = 900 * 1024;
 const SESSION_MS = 60_000;
 const MAX_INPUT = 24 * 1024 * 1024;
 const sessions = new Map();
@@ -52,7 +53,7 @@ async function download(media, sock) {
 
 async function inspect(input) {
   const { stdout } = await probe(ffprobe,
-    ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height',
+    ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,duration,width,height',
       '-of', 'json', input], { timeout: 10000, maxBuffer: 128 * 1024 });
   return JSON.parse(stdout);
 }
@@ -69,48 +70,65 @@ function addExif(image, pack, author) {
   image.exif = Buffer.concat([header, text]);
 }
 
-async function makeSticker(bytes, kind, pack, author) {
-  return temporaryMedia(bytes, async (input, folder) => {
-    const image = new webp.Image();
-    let animated = kind === 'video';
-    if (kind === 'webp') {
-      await image.load(bytes);
-      if (image.width > 512 || image.height > 512) throw new Error('El sticker debe medir como máximo 512 × 512.');
-      animated = image.hasAnim;
-      if (animated) await fs.writeFile(input, await animatedWebpToGif(bytes));
-    } else {
-      const info = await inspect(input);
-      const duration = Number(info.format?.duration);
-      if (kind === 'video' && duration > MAX_SECONDS) throw new Error('El video debe durar hasta 25 segundos.');
-      if (info.streams?.some(stream => stream.width > 4096 || stream.height > 4096)) {
-        throw new Error('Reducí la resolución del archivo a 4096 píxeles por lado o menos.');
-      }
-    }
-    const profiles = animated ? [[10, 48], [8, 32], [6, 20], [4, 12]] : [[1, 82], [1, 55], [1, 30]];
-    for (const [fps, quality] of profiles) {
-      const result = await encodeBrandedSticker(input, folder, { animated, fps, quality, maxSeconds: MAX_SECONDS });
-      await image.load(result);
-      if (result.length < (animated ? 880 : 390) * 1024) break;
-    }
-    addExif(image, pack, author);
-    const result = await image.save(null);
-    if (result.length > (image.hasAnim ? 900 : 420) * 1024) throw new Error('El sticker quedó demasiado grande. Usá un video más corto o una imagen más simple.');
-    return { bytes: result, animated: image.hasAnim };
-  });
+function durationOf(info, type) {
+  return Number(info.streams?.find(stream => stream.codec_type === type)?.duration ?? info.format?.duration)
+    || Number(info.format?.duration) || 0;
 }
 
-async function makeAudio(bytes) {
-  return temporaryMedia(bytes, async (input, folder) => {
-    const info = await inspect(input);
-    if (!info.streams?.some(stream => stream.codec_type === 'audio')) return null;
-    const ogg = await convert(input, folder, 'ogg', [
-      '-vn', '-map', '0:a:0', '-t', String(MAX_SECONDS), '-ac', '1', '-ar', '48000',
-      '-c:a', 'libopus', '-b:a', '48k'
-    ]);
-    const duration = Number(info.format?.duration);
-    const seconds = Number.isFinite(duration) ? Math.min(MAX_SECONDS, Math.max(1, Math.round(duration))) : MAX_SECONDS;
-    return { ogg, seconds };
-  });
+function stickerProfiles(animated, duration) {
+  if (!animated) return [[1, 82, 512], [1, 55, 512], [1, 30, 512]];
+  const fps = Math.min(10, Math.floor(1800 / duration) / 10);
+  return [
+    [fps, duration <= 25 ? 45 : 34, duration <= 25 ? 512 : 384],
+    [Math.max(0.75, Math.floor(fps * 7) / 10), 24, 320],
+    [Math.max(0.5, Math.floor(fps * 4) / 10), 14, 240]
+  ];
+}
+
+async function makeSticker(input, folder, bytes, kind, info, pack, author) {
+  const image = new webp.Image();
+  let animated = kind === 'video';
+  let duration = durationOf(info, 'video');
+  if (kind === 'webp') {
+    await image.load(bytes);
+    if (image.width > 512 || image.height > 512) throw new Error('El sticker debe medir como máximo 512 × 512.');
+    animated = image.hasAnim;
+    if (animated) {
+      duration = image.frames.reduce((total, frame) => total + frame.delay, 0) / 1000;
+      await fs.writeFile(input, await animatedWebpToGif(bytes));
+    }
+  } else if (info.streams?.some(stream => stream.width > 4096 || stream.height > 4096)) {
+    throw new Error('Reducí la resolución del archivo a 4096 píxeles por lado o menos.');
+  }
+  const maxBytes = animated ? MAX_WEBP_BYTES : 420 * 1024;
+  const seconds = Math.min(MAX_SECONDS, duration || MAX_SECONDS);
+  for (const [fps, quality, detail] of stickerProfiles(animated, seconds)) {
+    const encoded = await encodeBrandedSticker(input, folder, {
+      animated, fps, quality, detail, compression: 2, maxSeconds: MAX_SECONDS
+    });
+    if (encoded.length > maxBytes) continue;
+    await image.load(encoded);
+    addExif(image, pack, author);
+    const result = await image.save(null);
+    if (result.length <= maxBytes) return { bytes: result, animated: image.hasAnim };
+  }
+  throw new Error('El sticker quedó demasiado grande. Usá un video más corto o una imagen más simple.');
+}
+
+async function makeAudio(input, folder, info) {
+  if (!info.streams?.some(stream => stream.codec_type === 'audio')) return null;
+  const duration = durationOf(info, 'audio');
+  const ogg = await convert(input, folder, 'ogg', [
+    '-vn', '-map', '0:a:0', '-t', String(MAX_SECONDS), '-ac', '1', '-ar', '48000',
+    '-c:a', 'libopus', '-b:a', duration > 25 ? '32k' : '48k'
+  ]);
+  const seconds = Math.min(MAX_SECONDS, Math.max(1, Math.round(duration || MAX_SECONDS)));
+  return { ogg, seconds };
+}
+
+async function downloadAudio(media, sock) {
+  return temporaryMedia(await download(media, sock), async (input, folder) =>
+    makeAudio(input, folder, await inspect(input)));
 }
 
 async function sendSticker(sock, message, sticker, audio) {
@@ -169,7 +187,7 @@ async function withJob(message, key, task) {
 }
 
 async function completeSession(message, sock, key, session, media) {
-  const audio = await makeAudio(await download(media, sock));
+  const audio = await downloadAudio(media, sock);
   if (!audio) return message.reply('Ese archivo no tiene audio. Enviá otro dentro de los 60 segundos.');
   if (sessions.get(key) !== session) return;
   await sendSticker(sock, message, session.sticker, audio);
@@ -180,7 +198,7 @@ export default {
   name: 'audiosticker',
   aliases: ['as', 'sa', 's+a', 'stikeraudio', 'stickeraudio', 'figurinhasom', 'saudio'],
   category: 'media',
-  description: 'Crea stickers con audio de hasta 25 segundos. Alias .as, .sa y #s+a.',
+  description: 'Crea stickers con audio de hasta 2 minutos. Alias .as, .sa y #s+a.',
 
   async execute({ message, sock, args, config }) {
     const text = args.join(' ').trim();
@@ -200,21 +218,29 @@ export default {
       if (session && audio) return withJob(message, key, () => completeSession(message, sock, key, session, audio));
       return message.reply(session
         ? 'Enviá un audio o un video. Usá .as cancelar para cerrar la sesión.'
-        : 'Respondé con #s+a, .as o .sa a una foto, un sticker o un video. Con foto o sticker tenés 60 segundos para enviar un audio. Con video se usa su sonido. Personalizá con .as Paquete|Autor.');
+        : 'Respondé con #s+a, .as o .sa a una foto, un sticker o un video de hasta 2 minutos. Con foto o sticker tenés 60 segundos para enviar un audio. Con video se usa su sonido. Personalizá con .as Paquete|Autor.');
     }
     return withJob(message, key, async () => {
       const [pack, author] = text.split('|', 2).map(value => value.trim());
       const bytes = await download(visual, sock);
-      const sticker = await makeSticker(bytes, visual.kind, pack || config.botName, author || config.ownerName);
-      const sound = audio ? await makeAudio(await download(audio, sock))
-        : visual.kind === 'video' ? await makeAudio(bytes) : null;
+      const { sticker, sound } = await temporaryMedia(bytes, async (input, folder) => {
+        const info = visual.kind === 'webp' ? {} : await inspect(input);
+        if (visual.kind === 'video' && durationOf(info, 'video') > MAX_SECONDS) {
+          throw new Error('El video debe durar hasta 2 minutos.');
+        }
+        const sticker = await makeSticker(input, folder, bytes, visual.kind, info,
+          pack || config.botName, author || config.ownerName);
+        const sound = audio ? await downloadAudio(audio, sock)
+          : visual.kind === 'video' ? await makeAudio(input, folder, info) : null;
+        return { sticker, sound };
+      });
       if (sound) {
         await sendSticker(sock, message, sticker, sound);
         sessions.delete(key);
         return;
       }
       startSession(key, sticker);
-      await message.reply('Sticker preparado. Mandá un audio, nota de voz o video en los próximos 60 segundos. El sonido se recorta a 25 segundos. Para salir, escribí .as cancelar.');
+      await message.reply('Sticker preparado. Mandá un audio, nota de voz o video en los próximos 60 segundos. El sonido se recorta a 2 minutos. Para salir, escribí .as cancelar.');
     });
   },
 
