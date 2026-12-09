@@ -21,11 +21,12 @@ export function addStickerInfo(image, { packId, pack = 'Ghost Bot', author = 'Gh
 }
 
 export async function encodeSticker(input, folder, {
-  animated, fps, quality, maxSeconds, detail = 512, compression = 4
+  animated, fps, quality, maxSeconds, detail = 512, compression = 4, cropToSquare = false
 }) {
   const output = path.join(folder, 'sticker.webp');
   const reducedDetail = detail < 512 ? `scale=${detail}:${detail}:force_original_aspect_ratio=decrease,` : '';
-  const square = `${reducedDetail}scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1`;
+  const crop = cropToSquare ? "crop='min(iw,ih)':'min(iw,ih)':exact=1," : '';
+  const square = `${crop}${reducedDetail}scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1`;
   const filters = animated
     ? ['-vf', `fps=${fps},${square}`]
     : ['-i', watermark, '-filter_complex_threads', '2',

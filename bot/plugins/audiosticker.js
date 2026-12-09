@@ -92,7 +92,7 @@ async function makeSticker(input, folder, bytes, kind, info, pack, author) {
   const seconds = Math.min(MAX_SECONDS, duration || MAX_SECONDS);
   for (const [fps, quality, detail] of stickerProfiles(animated, seconds)) {
     const encoded = await encodeSticker(input, folder, {
-      animated, fps, quality, detail, compression: 2, maxSeconds: MAX_SECONDS
+      animated, fps, quality, detail, compression: 2, maxSeconds: MAX_SECONDS, cropToSquare: true
     });
     if (encoded.length > maxBytes) continue;
     await image.load(encoded);
