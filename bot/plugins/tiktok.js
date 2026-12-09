@@ -1,16 +1,4 @@
-async function fetchJson(url) {
-  const res = await fetch(url, {
-    headers: {
-      "user-agent": "Mozilla/5.0"
-    }
-  })
-
-  if (!res.ok) {
-    throw new Error(`API error: ${res.status}`)
-  }
-
-  return await res.json()
-}
+import { parseTikTokLink, resolveTikTokVideo } from '../utils/tiktokVideo.js';
 
 export default {
   name: "tiktok",
@@ -21,30 +9,22 @@ export default {
   async execute({ message, args, config, MessageMedia }) {
     try {
       const prefix = config.prefix || "!"
-      const url = args[0]
+      const url = parseTikTokLink(args[0])
 
-      if (!url || !url.includes("tiktok")) {
+      if (!url) {
         return await message.reply(`🎵 Usá:\n${prefix}tiktok link_de_tiktok`)
       }
 
       await message.reply("⏳ Descargando TikTok...")
 
-      const api = `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}`
-      const json = await fetchJson(api)
+      const video = await resolveTikTokVideo(url)
 
-      const data = json.data || {}
-      const videoUrl = data.play || data.wmplay || data.hdplay
-
-      if (!videoUrl) {
-        return await message.reply("❌ No pude obtener el video.")
-      }
-
-      const media = await MessageMedia.fromUrl(videoUrl, {
+      const media = await MessageMedia.fromUrl(video.urls[0].href, {
         unsafeMime: true
       })
 
       await message.reply(media, undefined, {
-        caption: `🎵 *TikTok*\n\n${data.title || ""}`
+        caption: `🎵 *TikTok*\n\n${video.title}`
       })
     } catch (e) {
       console.error("❌ Error en tiktok.js:", e)

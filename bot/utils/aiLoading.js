@@ -4,6 +4,7 @@ const period = 1400;
 export function startAiLoading(sock, jid, options = {}) {
   if (!sock?.sendMessage) return async () => false;
   const animation = options.label ? frames.map(frame => frame.replace("Cargando", options.label)) : frames;
+  const render = options.render || (index => animation[index % animation.length]);
   const interval = options.interval ?? period;
   let running = true;
   let key;
@@ -15,13 +16,13 @@ export function startAiLoading(sock, jid, options = {}) {
     if (!running || !key) return;
     timer = setTimeout(() => {
       if (!running) return;
-      pending = sock.sendMessage(jid, { text: animation[++frame % animation.length], edit: key })
+      pending = sock.sendMessage(jid, { text: render(++frame), edit: key })
         .then(schedule).catch(() => {});
     }, interval);
     timer.unref();
   }
 
-  pending = Promise.resolve().then(() => sock.sendMessage(jid, { text: animation[0] }))
+  pending = Promise.resolve().then(() => sock.sendMessage(jid, { text: render(0) }))
     .then(message => { key = message?.key; schedule(); }).catch(() => {});
 
   return async (text) => {

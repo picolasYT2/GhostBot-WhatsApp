@@ -6,10 +6,13 @@ import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { downloadMediaMessage, normalizeMessageContent, prepareWAMessageMedia } from '@whiskeysockets/baileys';
 import webp from 'node-webpmux';
-import { animatedWebpToGif, convert, ffprobe, temporaryMedia } from '../utils/ffmpeg.js';
+import { animatedWebpToGif, ffprobe, temporaryMedia, transcode } from '../utils/ffmpeg.js';
 import { addStickerInfo, encodeSticker } from '../utils/stickerBranding.js';
+import { downloadTikTokVideo, parseTikTokLink, resolveTikTokVideo } from '../utils/tiktokVideo.js';
+import { startAiLoading } from '../utils/aiLoading.js';
 
 const probe = promisify(execFile);
 const MAX_SECONDS = 120;
@@ -17,7 +20,10 @@ const MAX_WEBP_BYTES = 900 * 1024;
 const SESSION_MS = 60_000;
 const MAX_INPUT = 24 * 1024 * 1024;
 const sessions = new Map();
-const jobs = new Set();
+const jobs = [];
+const activeJobs = new Set();
+const progressFrames = ['▰▱▱▱▱▱', '▱▰▱▱▱▱', '▱▱▰▱▱▱', '▱▱▱▰▱▱', '▱▱▱▱▰▱', '▱▱▱▱▱▰'];
+const sampleRate = 4000;
 
 function source(message) {
   if (!message?.hasMedia || message._data.isViewOnce) return null;
@@ -53,7 +59,7 @@ async function download(media, sock) {
 
 async function inspect(input) {
   const { stdout } = await probe(ffprobe,
-    ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,duration,width,height',
+    ['-v', 'error', '-show_entries', 'format=duration:stream=index,codec_type,duration,width,height:stream_disposition=default',
       '-of', 'json', input], { timeout: 10000, maxBuffer: 128 * 1024 });
   return JSON.parse(stdout);
 }
@@ -104,14 +110,41 @@ async function makeSticker(input, folder, bytes, kind, info, pack, author) {
 }
 
 async function makeAudio(input, folder, info) {
-  if (!info.streams?.some(stream => stream.codec_type === 'audio')) return null;
+  const tracks = (info.streams || []).filter(stream => stream.codec_type === 'audio');
+  tracks.sort((first, second) => (second.disposition?.default || 0) - (first.disposition?.default || 0));
+  if (!tracks.length) return null;
+  const opusFile = path.join(folder, 'audio-sticker.ogg');
+  const pcmFile = path.join(folder, 'audio-sticker.pcm');
   const duration = durationOf(info, 'audio');
-  const ogg = await convert(input, folder, 'ogg', [
-    '-vn', '-map', '0:a:0', '-t', String(MAX_SECONDS), '-ac', '1', '-ar', '48000',
-    '-c:a', 'libopus', '-b:a', duration > 25 ? '32k' : '48k'
-  ]);
-  const seconds = Math.min(MAX_SECONDS, Math.max(1, Math.round(duration || MAX_SECONDS)));
-  return { ogg, seconds };
+  for (const track of tracks) {
+    const output = ['-map', `0:${track.index}`, '-t', String(MAX_SECONDS), '-ac', '1'];
+    try {
+      await transcode([
+        '-i', input, ...output, '-ar', '48000', '-c:a', 'libopus',
+        '-b:a', duration > 25 ? '32k' : '48k', opusFile,
+        ...output, '-ar', String(sampleRate), '-c:a', 'pcm_s16le', '-f', 's16le', pcmFile
+      ]);
+      const [ogg, pcm] = await Promise.all([fs.readFile(opusFile), fs.readFile(pcmFile)]);
+      const samples = pcm.length / 2;
+      if (!samples || ogg.length < 150) continue;
+      const waveform = Buffer.alloc(64);
+      let peak = 0;
+      for (let i = 0; i < samples; i++) {
+        const bucket = Math.floor(i * waveform.length / samples);
+        const amplitude = Math.abs(pcm.readInt16LE(i * 2));
+        peak = Math.max(peak, amplitude);
+        const level = Math.round(amplitude * 100 / 32768);
+        if (level > waveform[bucket]) waveform[bucket] = level;
+      }
+      if (!peak) continue;
+      const seconds = Math.min(MAX_SECONDS, Math.max(1, Math.round(samples / sampleRate)));
+      return { ogg, seconds, waveform };
+    } catch (error) {
+      if (error.killed) throw error;
+      console.warn('[audiosticker] Pista de audio:', error.message?.split('\n')[0]);
+    }
+  }
+  return null;
 }
 
 async function downloadAudio(media, sock) {
@@ -120,11 +153,11 @@ async function downloadAudio(media, sock) {
 }
 
 async function sendSticker(sock, jid, sticker, audio) {
-  const options = { upload: sock.waUploadToServer };
+  const options = { upload: sock.waUploadToServer, mediaUploadTimeoutMs: 35_000 };
   const [visual, sound] = await Promise.all([
     prepareWAMessageMedia({ sticker: sticker.bytes, isAnimated: sticker.animated }, options),
     prepareWAMessageMedia({ audio: audio.ogg, mimetype: 'audio/ogg; codecs=opus',
-      seconds: audio.seconds, ptt: true }, options)
+      seconds: audio.seconds, waveform: audio.waveform, ptt: true }, options)
   ]);
   const stickerMessage = { ...visual.stickerMessage, isAnimated: sticker.animated, audioMessage: sound.audioMessage };
   const payload = {
@@ -143,73 +176,134 @@ function keyFor(message, sock) {
 
 function activeSession(key) {
   const session = sessions.get(key);
-  if (session && session.expires > Date.now()) return session;
+  if (session && (session.processing || session.expires > Date.now())) return session;
   sessions.delete(key);
   return null;
 }
 
-function startSession(key, sticker) {
+function reserveSession(key) {
   if (sessions.size >= 24) sessions.delete(sessions.keys().next().value);
-  const session = { sticker, expires: Date.now() + SESSION_MS };
+  const session = { sticker: null, expires: Infinity };
   sessions.set(key, session);
+  return session;
+}
+
+function startSession(key, session, sticker) {
+  session.sticker = sticker;
+  session.expires = Date.now() + SESSION_MS;
   setTimeout(() => {
-    if (sessions.get(key) === session) sessions.delete(key);
+    if (sessions.get(key) === session && !session.processing) sessions.delete(key);
   }, SESSION_MS).unref();
 }
 
-async function withJob(message, key, task) {
-  if (jobs.has(key)) return message.reply('Ya estoy procesando tu sticker.');
-  if (jobs.size >= 2) return message.reply('Estoy procesando otros stickers. Probá de nuevo en unos segundos.');
-  jobs.add(key);
-  try {
-    await task();
-  } catch (error) {
-    console.error('[audiosticker]', error.message?.split('\n')[0]);
-    await message.reply(error.killed ? 'La conversión tardó demasiado.'
-      : error.code ? 'No pude procesar el archivo. Probá con otro formato.'
-        : error.message || 'No pude crear el sticker.');
-  } finally {
-    jobs.delete(key);
+function runJobs() {
+  while (activeJobs.size < 2) {
+    const index = jobs.findIndex(job => !activeJobs.has(job.key));
+    if (index === -1) return;
+    const [job] = jobs.splice(index, 1);
+    activeJobs.add(job.key);
+    void job.run().finally(() => {
+      activeJobs.delete(job.key);
+      runJobs();
+    });
   }
 }
 
-async function completeSession(message, sock, key, session, media) {
-  const audio = await downloadAudio(media, sock);
-  if (!audio) return message.reply('Ese archivo no tiene audio. Enviá otro dentro de los 60 segundos.');
-  if (sessions.get(key) !== session) return;
-  await sendSticker(sock, message.from, session.sticker, audio);
-  if (sessions.get(key) === session) sessions.delete(key);
+function withJob(message, sock, key, task) {
+  let status = 'Sticker en cola';
+  const finish = startAiLoading(sock, message.from, {
+    render: frame => `${progressFrames[frame % progressFrames.length]}  ${status}`
+  });
+  jobs.push({ key, async run() {
+    let result;
+    let notify = false;
+    try {
+      result = await task(stage => { status = stage; });
+      notify = Boolean(result);
+    } catch (error) {
+      console.error('[audiosticker]', error.message?.split('\n')[0]);
+      notify = true;
+      result = error.name === 'TimeoutError' ? 'La descarga tardó demasiado. Probá de nuevo.'
+        : error.killed ? 'La conversión tardó demasiado.'
+        : error.code ? 'No pude procesar el archivo. Probá con otro formato.'
+        : error.message || 'No pude crear el sticker.';
+    }
+    if (!await finish(result || '▰▰▰▰▰▰  Sticker listo') && notify) {
+      await message.reply(result).catch(() => {});
+    }
+  } });
+  runJobs();
+}
+
+function queueSessionAudio(message, sock, key, session, media) {
+  if (session.processing) return;
+  session.processing = true;
+  withJob(message, sock, key, async stage => {
+    try {
+      if (sessions.get(key) !== session || !session.sticker) return 'La sesión del sticker ya no está disponible.';
+      stage('Preparando el audio');
+      const audio = await downloadAudio(media, sock);
+      if (sessions.get(key) !== session) return 'Sesión de sticker cancelada.';
+      if (!audio) return 'No pude extraer audio de ese archivo. Probá con otro.';
+      stage('Enviando el sticker');
+      await sendSticker(sock, message.from, session.sticker, audio);
+      if (sessions.get(key) === session) sessions.delete(key);
+    } finally {
+      session.processing = false;
+      if (sessions.get(key) === session) activeSession(key);
+    }
+  });
 }
 
 export default {
   name: 'audiosticker',
   aliases: ['as', 'sa', 's+a', 'stikeraudio', 'stickeraudio', 'figurinhasom', 'saudio'],
   category: 'media',
-  description: 'Crea stickers con audio de hasta 2 minutos. Alias .as, .sa y #s+a.',
+  description: 'Crea stickers con audio de hasta 2 minutos a partir de un archivo o un enlace de TikTok. Alias .as, .sa y #s+a.',
 
   async execute({ message, sock, args, config }) {
-    const text = args.join(' ').trim();
+    const tiktok = parseTikTokLink(args[0]);
+    const text = (tiktok ? args.slice(1) : args).join(' ').trim();
     const key = keyFor(message, sock);
-    if (/^(cancelar|cancel|batal|stop)$/i.test(text)) {
+    if (!tiktok && /^(cancelar|cancel|batal|stop)$/i.test(text)) {
       return message.reply(sessions.delete(key) ? 'Sesión cancelada.' : 'No hay una sesión de sticker activa.');
     }
-    const own = source(message);
-    const quoted = message.hasQuotedMsg ? source(await message.getQuotedMessage().catch(() => null)) : null;
+    const own = tiktok ? { kind: 'video' } : source(message);
+    const quoted = !tiktok && message.hasQuotedMsg ? source(await message.getQuotedMessage().catch(() => null)) : null;
     const visual = [own, quoted].find(media => media && media.kind !== 'audio');
     const audio = [own, quoted].find(media => media?.kind === 'audio');
     const session = activeSession(key);
     if (session && !own && quoted?.kind === 'video') {
-      return withJob(message, key, () => completeSession(message, sock, key, session, quoted));
+      return queueSessionAudio(message, sock, key, session, quoted);
     }
     if (!visual) {
-      if (session && audio) return withJob(message, key, () => completeSession(message, sock, key, session, audio));
+      if (session && audio) return queueSessionAudio(message, sock, key, session, audio);
       return message.reply(session
         ? 'Enviá un audio o un video. Usá .as cancelar para cerrar la sesión.'
-        : 'Respondé con #s+a, .as o .sa a una foto, un sticker o un video de hasta 2 minutos. Con foto o sticker tenés 60 segundos para enviar un audio. Con video se usa su sonido. Personalizá con .as Paquete|Autor.');
+        : 'Respondé con #s+a, .as o .sa a una foto, un sticker o un video de hasta 2 minutos. También podés escribir .as seguido de un enlace de TikTok. Con foto o sticker tenés 60 segundos para enviar un audio. Con video se usa su sonido. Personalizá con .as Paquete|Autor.');
     }
-    return withJob(message, key, async () => {
+    const pending = visual.kind !== 'video' && !audio ? reserveSession(key) : null;
+    withJob(message, sock, key, async stage => {
+      try {
+        if (pending && sessions.get(key) !== pending) return 'Sesión de sticker cancelada.';
+        return await createSticker(stage);
+      } finally {
+        if (pending && !pending.sticker && sessions.get(key) === pending) sessions.delete(key);
+      }
+    });
+
+    async function createSticker(stage) {
       const [pack, author] = text.split('|', 2).map(value => value.trim());
-      const bytes = await download(visual, sock);
+      stage('Descargando el archivo');
+      let bytes;
+      if (tiktok) {
+        const video = await resolveTikTokVideo(tiktok);
+        if (video.duration > MAX_SECONDS) throw new Error('El video de TikTok debe durar hasta 2 minutos.');
+        bytes = await downloadTikTokVideo(video, MAX_INPUT);
+      } else {
+        bytes = await download(visual, sock);
+      }
+      stage('Preparando el sticker');
       const { sticker, sound } = await temporaryMedia(bytes, async (input, folder) => {
         const info = visual.kind === 'webp' ? {} : await inspect(input);
         if (visual.kind === 'video' && durationOf(info, 'video') > MAX_SECONDS) {
@@ -217,18 +311,26 @@ export default {
         }
         const sticker = await makeSticker(input, folder, bytes, visual.kind, info,
           pack || config.botName, author || config.ownerName);
+        stage('Preparando el audio');
         const sound = audio ? await downloadAudio(audio, sock)
           : visual.kind === 'video' ? await makeAudio(input, folder, info) : null;
         return { sticker, sound };
       });
       if (sound) {
+        stage('Enviando el sticker');
         await sendSticker(sock, message.from, sticker, sound);
-        sessions.delete(key);
+        if (sessions.get(key) === session) sessions.delete(key);
         return;
       }
-      startSession(key, sticker);
-      await message.reply('Sticker preparado. Mandá un audio, nota de voz o video en los próximos 60 segundos. El sonido se recorta a 2 minutos. Para salir, escribí .as cancelar.');
-    });
+      if (pending && sessions.get(key) !== pending) return 'Sesión de sticker cancelada.';
+      if (!pending && sessions.get(key) && sessions.get(key) !== session) {
+        return 'No pude extraer audio de ese video.';
+      }
+      const next = pending || reserveSession(key);
+      startSession(key, next, sticker);
+      if (next.processing) return 'Sticker preparado. El audio está en cola.';
+      return 'Sticker preparado. Mandá un audio, nota de voz o video en los próximos 60 segundos. El sonido se recorta a 2 minutos. Para salir, escribí .as cancelar.';
+    }
   },
 
   async onMedia(message, sock) {
@@ -238,7 +340,7 @@ export default {
     if (!session) return false;
     const media = source(message);
     if (!media || !['audio', 'video'].includes(media.kind)) return false;
-    await withJob(message, key, () => completeSession(message, sock, key, session, media));
+    queueSessionAudio(message, sock, key, session, media);
     return true;
   }
 };
