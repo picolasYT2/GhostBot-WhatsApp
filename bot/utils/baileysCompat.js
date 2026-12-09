@@ -1,3 +1,4 @@
+import { answerBotQuestion } from "./botHelp.js";
 import { moderateGroupLanguage } from "./groupModeration.js";
 import { requestConfirmedPairingCode } from "./confirmedPairing.js";
 import { handleAgentMessage } from "./agentChat.js";
@@ -679,6 +680,7 @@ export async function bindBaileysEvents({
         logWarn(`Agente: ${error.message}`);
       }
     }
+    if (prompt && !isCommand && await answerBotQuestion(message, client.commands, config.prefix || ".")) return;
     await handleCommand(message, client);
   }
 

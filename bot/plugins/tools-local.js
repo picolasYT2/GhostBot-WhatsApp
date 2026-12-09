@@ -58,7 +58,7 @@ export default [
     }
   },
   {
-    name: "qrcode", aliases: ["qr"], category: "tools",
+    name: "qrcode", category: "tools",
     description: "Convierte un enlace o texto en un QR.",
     async execute({ message, args, MessageMedia }) {
       const text = args.join(" ");
