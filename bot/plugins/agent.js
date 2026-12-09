@@ -2,7 +2,7 @@ import { handleAgentMessage } from "../utils/agentChat.js";
 
 export default {
   name: "agent", aliases: ["agente"], category: "ai",
-  description: "Crea archivos y seguí editándolos en tu conversación con el agente.",
+  description: "Crea y edita archivos. Usá .agent zip para descargar el proyecto.",
   example: ".agent Creame una web de gatos con animaciones",
   async execute({ sock, message, args, commandPrefix = "." }) {
     const prompt = (message.body?.trim().match(/^\S+\s+([\s\S]+)$/)?.[1] || args.join(" ")).trim();

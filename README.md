@@ -58,7 +58,7 @@ Las reglas, los mensajes de bienvenida y despedida, el ajuste antilink y los pun
 
 ## Actualizaciones del motor
 
-Instalá el APK 0.9.1 una vez. Cada vez que arrancás el bot, la app comprueba el paquete de actualización en `picolasYT2/GhostBot-WhatsApp`, rama `main`, ruta `updates/latest-android-21.json`. Verifica la firma del mantenedor y usa la revisión más nueva compatible. Sin red, usa la revisión verificada que ya tiene o el motor incluido en el APK. El estado de WhatsApp y la configuración siguen en los directorios privados de la app.
+Instalá el APK 0.9.4 una vez. Cada vez que arrancás el bot, la app comprueba el paquete de actualización en `picolasYT2/GhostBot-WhatsApp`, rama `main`, ruta `updates/latest-android-25.json`. Verifica la firma del mantenedor y usa la revisión más nueva compatible. Sin red, usa la revisión verificada que ya tiene o el motor incluido en el APK. El estado de WhatsApp y la configuración siguen en los directorios privados de la app.
 
 Para publicar una actualización, incrementá el número de revisión y generá un paquete firmado con la misma clave que firma el APK. El certificado público va en `bot/update/public.pem` y la clave privada se usa localmente.
 
@@ -67,7 +67,7 @@ openssl pkcs12 -in /ruta/firma.p12 -nocerts -noenc \
   | node scripts/make-update.mjs 23
 ```
 
-Publicá el código y `updates/latest-android-21.json` en `main`. Los cambios a Android, al mecanismo de actualización o a las dependencias nativas se distribuyen con otro APK.
+Publicá el código y `updates/latest-android-25.json` en `main`. Los cambios a Android, al mecanismo de actualización o a las dependencias nativas se distribuyen con otro APK.
 
 ## Compilar
 
@@ -87,3 +87,10 @@ Desde la versión 0.7.4, `.code` espera el primer QR de Baileys y después solic
 ## DuckAPI en instalaciones de escritorio
 
 El contenedor opcional en `deploy/duckapi` se puede usar con instalaciones Node de escritorio. Configurá `DUCKAPI_URL` y, si corresponde, `DUCKAPI_KEY`. Android usa su WebView integrado.
+
+
+### Archivos y audio
+
+- `.agent zip` envía en un archivo comprimido los archivos guardados del proyecto.
+- `.transcribir` convierte un audio de hasta tres minutos a texto. Envía el audio al servicio público [Whisper Large V3](https://huggingface.co/spaces/hf-audio/whisper-large-v3).
+- `.voz` usa [Edge TTS](https://github.com/andresayac/edge-tts) con la voz argentina Elena. El texto se envía al servicio de voz de Microsoft. Podés escribirlo junto al comando o responder a un mensaje.

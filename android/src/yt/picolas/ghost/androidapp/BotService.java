@@ -53,7 +53,7 @@ public final class BotService extends Service {
     private static volatile DuckLocal localDuck;
 
     static File botDirectory(Context context) {
-        return new File(context.getFilesDir(), "bot-v24");
+        return new File(context.getFilesDir(), "bot-v25");
     }
 
     static File workDirectory(Context context) {

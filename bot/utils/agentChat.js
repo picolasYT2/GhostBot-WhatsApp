@@ -1,3 +1,4 @@
+import { createAgentZip } from "./agentZip.js";
 import { clearAgentSession, getAgentSession, saveAgentSession, sessionKey } from "./agentSession.js";
 import { formats, mergeAgentFiles, requestAgent } from "./agentProject.js";
 import { AiProviderError } from "./configuredAi.js";
@@ -83,6 +84,16 @@ export async function handleAgentMessage({ sock, message, prompt, quotedOnly = f
       return true;
     }
     const session = await getAgentSession(key);
+    if (action === "zip") {
+      if (!session.files.length) await message.reply("Todavía no hay archivos en tu proyecto.");
+      else {
+        remember(session, await sock.sendMessage(message.from, {
+          document: createAgentZip(session.files), mimetype: "application/zip", fileName: "ghost-agent-proyecto.zip"
+        }, quote(message)));
+        await saveAgentSession(key, session);
+      }
+      return true;
+    }
     if (action === "archivos") {
       if (session.files.length) {
         await sendFiles(sock, message, session, session.files);
@@ -99,6 +110,6 @@ export async function handleAgentMessage({ sock, message, prompt, quotedOnly = f
     active.delete(key);
     throw error;
   } finally {
-    if (!quotedOnly && ["nuevo", "archivos"].includes(prompt.toLowerCase())) active.delete(key);
+    if (!quotedOnly && ["nuevo", "archivos", "zip"].includes(prompt.toLowerCase())) active.delete(key);
   }
 }
