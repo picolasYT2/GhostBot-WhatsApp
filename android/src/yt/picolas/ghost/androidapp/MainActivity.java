@@ -261,6 +261,8 @@ public final class MainActivity extends Activity {
         controls.addView(startControl, first);
         controls.addView(stopControl, new LinearLayout.LayoutParams(0, dp(51), 1));
         add(card, controls, 17);
+        remove = button("Borrar sesión del bot principal", false, this::askReset);
+        add(card, remove, 10);
         add(content, card, 0);
 
         pairing = card();
@@ -329,8 +331,6 @@ public final class MainActivity extends Activity {
         add(ai, button("Opciones de IA", false, this::askAi), 12);
         add(dashboard, ai, 13);
 
-        remove = button("Cambiar cuenta", false, this::askReset);
-        add(dashboard, remove, 13);
         add(content, dashboard, 14);
         renderedSubbots = null;
     }
@@ -563,7 +563,7 @@ public final class MainActivity extends Activity {
                         Files.move(staging.toPath(), request.toPath(),
                             StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                     } else {
-                        erase(new File(work, "data/auth/ghost-subbot-" + phone));
+                        SessionFiles.erase(new File(work, "data/auth/ghost-subbot-" + phone));
                         Files.deleteIfExists(new File(work, "avatars/" + phone + ".jpg").toPath());
                         Files.deleteIfExists(request.toPath());
                         Toast.makeText(this, "Subbot borrado del panel.", Toast.LENGTH_SHORT).show();
@@ -733,7 +733,7 @@ public final class MainActivity extends Activity {
     }
 
     private File credentials() {
-        return new File(BotService.workDirectory(this), "data/auth/ghost-bot/creds.json");
+        return new File(SessionFiles.mainAuthDirectory(BotService.workDirectory(this)), "creds.json");
     }
     private boolean linked() {
         try {
@@ -742,23 +742,12 @@ public final class MainActivity extends Activity {
         } catch (Exception ignored) { return false; }
     }
     private void askReset() {
-        new AlertDialog.Builder(this).setTitle("Borrar sesión local")
-            .setMessage("Vas a necesitar vincular WhatsApp de nuevo. Podés quitar el vínculo anterior desde Dispositivos vinculados de WhatsApp.")
+        new AlertDialog.Builder(this).setTitle("Borrar sesión del bot principal")
+            .setMessage("Se detendrá el bot y se borrará su sesión en este teléfono. Después podés vincularlo con QR o código. Si el vínculo anterior sigue en WhatsApp, podés quitarlo en Dispositivos vinculados.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Borrar", (dialog, item) -> {
-                if (BotService.running) return;
-                try {
-                    erase(credentials().getParentFile());
-                    BotService.localStatus = "idle";
-                    update();
-                } catch (Exception error) {
-                    Toast.makeText(this, "No se pudo borrar la sesión.", Toast.LENGTH_SHORT).show();
-                }
+                BotService.resetMainSession(this);
+                update();
             }).show();
-    }
-    private void erase(File file) throws java.io.IOException {
-        File[] children = Files.isSymbolicLink(file.toPath()) ? null : file.listFiles();
-        if (children != null) for (File child : children) erase(child);
-        Files.deleteIfExists(file.toPath());
     }
 
     private void askPhone() {
@@ -786,6 +775,7 @@ public final class MainActivity extends Activity {
     }
 
     private void startBot(String mode, String phone) {
+        if (BotService.resettingSession) return;
         try {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                     != PackageManager.PERMISSION_GRANTED && !getPreferences(0).getBoolean("notifications_asked", false)) {
@@ -809,9 +799,10 @@ public final class MainActivity extends Activity {
             return;
         }
         if (!"Panel".equals(page)) return;
-        boolean active = BotService.running;
+        boolean resetting = BotService.resettingSession;
+        boolean active = BotService.running && !resetting;
         JSONObject state = active ? json(new File(BotService.workDirectory(this), "status.json")) : new JSONObject();
-        String stage = state.optString("status", BotService.localStatus);
+        String stage = resetting ? "resetting" : state.optString("status", BotService.localStatus);
         boolean paired = linked() || "ready".equals(stage) || "loggedOut".equals(stage);
         String subtitle;
         String title;
@@ -822,7 +813,8 @@ public final class MainActivity extends Activity {
             case "qr": title = "Escaneá el QR"; subtitle = "Usá otro dispositivo o pantalla para mostrar el QR si WhatsApp está en este teléfono."; break;
             case "code": title = "Código listo"; subtitle = "En WhatsApp, elegí Vincular con el número de teléfono e ingresá el código."; break;
             case "ready": title = "Conectado"; subtitle = "Probá .menu en WhatsApp. El bot sigue activo en segundo plano."; break;
-            case "loggedOut": title = "Sesión cerrada"; subtitle = "Detené el bot y borrá la sesión local para volver a vincular."; break;
+            case "loggedOut": title = "Sesión cerrada"; subtitle = "Borrá la sesión del bot principal para volver a vincular."; break;
+            case "resetting": title = "Borrando sesión"; subtitle = "Cuando termine, podés volver a vincular por QR o código."; break;
             case "error": title = "Error de conexión"; subtitle = state.optString("error", BotService.localError); break;
             default: title = paired ? "Bot apagado" : "Vincular WhatsApp";
                 subtitle = paired ? "La sesión está guardada en este teléfono." : "Elegí cómo vincular tu cuenta."; break;
@@ -838,10 +830,10 @@ public final class MainActivity extends Activity {
                 count.animate().alpha(1f).setDuration(190).start();
             }
         }
-        linkOptions.setVisibility(paired ? View.GONE : View.VISIBLE);
-        dashboard.setVisibility(paired ? View.VISIBLE : View.GONE);
-        controls.setVisibility(paired ? View.VISIBLE : View.GONE);
-        uptimePanel.setVisibility(paired ? View.VISIBLE : View.GONE);
+        linkOptions.setVisibility(paired || resetting ? View.GONE : View.VISIBLE);
+        dashboard.setVisibility(paired && !resetting ? View.VISIBLE : View.GONE);
+        controls.setVisibility(paired && !resetting ? View.VISIBLE : View.GONE);
+        uptimePanel.setVisibility(paired && !resetting ? View.VISIBLE : View.GONE);
         startControl.setEnabled(!active);
         startControl.setAlpha(active ? .44f : 1f);
         stopControl.setEnabled(active);
@@ -849,8 +841,8 @@ public final class MainActivity extends Activity {
         startQr.setVisibility(active ? View.GONE : View.VISIBLE);
         startCode.setVisibility(active ? View.GONE : View.VISIBLE);
         stop.setVisibility(active ? View.VISIBLE : View.GONE);
-        remove.setVisibility(paired && !active ? View.VISIBLE : View.GONE);
-        if (paired) {
+        remove.setVisibility(!resetting && (paired || credentials().getParentFile().isDirectory()) ? View.VISIBLE : View.GONE);
+        if (paired && !resetting) {
             updateStats(active, state);
             updateDashboard(active);
         }

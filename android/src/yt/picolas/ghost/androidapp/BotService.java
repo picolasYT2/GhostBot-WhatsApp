@@ -26,6 +26,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import org.json.JSONObject;
 import org.json.JSONArray;
@@ -40,8 +41,10 @@ public final class BotService extends Service {
     private final Map<String, Long> pairingNotices = new HashMap<>();
     private final Runnable pairingPoll = this::checkPairingNotices;
     private static final Object INSTALL_LOCK = new Object();
+    private static final ReentrantLock ENGINE_LOCK = new ReentrantLock();
     private static final ArrayDeque<String> LOG = new ArrayDeque<>();
     static volatile boolean running;
+    static volatile boolean resettingSession;
     static volatile long startedAtElapsed;
     static volatile String localStatus = "idle";
     static volatile String localError = "";
@@ -49,7 +52,6 @@ public final class BotService extends Service {
     private volatile Process child;
     private volatile boolean closing;
     private volatile int generation;
-    private Thread worker;
     private static volatile DuckLocal localDuck;
 
     static File botDirectory(Context context) {
@@ -58,6 +60,34 @@ public final class BotService extends Service {
 
     static File workDirectory(Context context) {
         return new File(context.getFilesDir(), "workspace");
+    }
+
+    static void resetMainSession(Context context) {
+        if (resettingSession) return;
+        resettingSession = true;
+        Context app = context.getApplicationContext();
+        File auth = SessionFiles.mainAuthDirectory(workDirectory(app));
+        app.stopService(new Intent(app, BotService.class));
+        new Thread(() -> {
+            try {
+                if (!ENGINE_LOCK.tryLock(20, TimeUnit.SECONDS)) {
+                    throw new IOException("El motor todavía se está deteniendo.");
+                }
+                try {
+                    SessionFiles.erase(auth);
+                    localError = "";
+                    localStatus = "idle";
+                } finally {
+                    ENGINE_LOCK.unlock();
+                }
+            } catch (Exception error) {
+                localError = "No se pudo borrar la sesión principal. Intentá de nuevo.";
+                localStatus = "error";
+                log(error.toString());
+            } finally {
+                resettingSession = false;
+            }
+        }, "ghost-reset-session").start();
     }
 
     static synchronized String readLog() { return String.join("\n", LOG); }
@@ -77,6 +107,10 @@ public final class BotService extends Service {
             return START_NOT_STICKY;
         }
         if (running) return START_NOT_STICKY;
+        if (resettingSession) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
 
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Bot de WhatsApp", NotificationManager.IMPORTANCE_LOW));
@@ -99,8 +133,7 @@ public final class BotService extends Service {
         String phone = intent.getStringExtra("phone");
         String mode = intent.getStringExtra("mode");
         int token = ++generation;
-        worker = new Thread(() -> execute(token, mode, phone), "ghost-node");
-        worker.start();
+        new Thread(() -> runEngine(token, mode, phone), "ghost-node").start();
         pairingHandler.postDelayed(pairingPoll, 2500);
         return START_NOT_STICKY;
     }
@@ -160,6 +193,24 @@ public final class BotService extends Service {
         }
     }
 
+    private void runEngine(int token, String mode, String phone) {
+        ENGINE_LOCK.lock();
+        try {
+            if (!closing && !resettingSession && generation == token) execute(token, mode, phone);
+        } finally {
+            try {
+                if (child != null && child.isAlive()) {
+                    child.destroyForcibly();
+                    child.waitFor();
+                }
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+            } finally {
+                ENGINE_LOCK.unlock();
+            }
+        }
+    }
+
     private void execute(int token, String mode, String phone) {
         File work = workDirectory(this);
         File bot = botDirectory(this);
@@ -168,8 +219,8 @@ public final class BotService extends Service {
             Files.deleteIfExists(new File(work, "status.json").toPath());
             Files.deleteIfExists(new File(work, "stats.json").toPath());
             Files.deleteIfExists(new File(work, "subbots.json").toPath());
-            prepareBot(this, bot, () -> closing || generation != token);
-            if (closing || generation != token) return;
+            prepareBot(this, bot, () -> closing || resettingSession || generation != token);
+            if (closing || resettingSession || generation != token) return;
             ProcessBuilder builder = nodeProcess(this, bot, "boot.js");
             Map<String, String> env = builder.environment();
             env.put("LOGIN_METHOD", "resume".equals(mode) ? "resume" : "code".equals(mode) ? "code" : "qr");
@@ -177,7 +228,7 @@ public final class BotService extends Service {
             log("Iniciando Node.js y Baileys…");
             Process launched = builder.start();
             child = launched;
-            if (closing || generation != token) { launched.destroyForcibly(); return; }
+            if (closing || resettingSession || generation != token) return;
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(launched.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -290,7 +341,6 @@ public final class BotService extends Service {
         localDuck = null;
         if (duck != null) duck.close();
         if (child != null) child.destroyForcibly();
-        if (worker != null) worker.interrupt();
         running = false;
         startedAtElapsed = 0;
         if (!"error".equals(localStatus)) {
