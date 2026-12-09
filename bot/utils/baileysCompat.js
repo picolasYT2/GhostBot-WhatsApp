@@ -125,19 +125,7 @@ function getTextFromMessageContent(content) {
   );
 }
 
-function getMentionedIds(rawMessage) {
-  const normalized = normalizeMessageContent(rawMessage.message) || rawMessage.message || {};
-  const contentType = getContentType(normalized);
-  const content = contentType ? normalized[contentType] : normalized;
-  return content?.contextInfo?.mentionedJid || [];
-}
-
-function getQuotedKey(rawMessage) {
-  const normalized = normalizeMessageContent(rawMessage.message) || rawMessage.message || {};
-  const contentType = getContentType(normalized);
-  const content = contentType ? normalized[contentType] : normalized;
-  const contextInfo = content?.contextInfo;
-
+function getQuotedKey(rawMessage, contextInfo) {
   if (!contextInfo?.stanzaId) return null;
 
   return {
@@ -147,8 +135,7 @@ function getQuotedKey(rawMessage) {
   };
 }
 
-function isViewOnceContent(messageContent) {
-  const normalized = normalizeMessageContent(messageContent) || messageContent || {};
+function isViewOnceContent(messageContent, normalized) {
   return Boolean(
     messageContent?.viewOnceMessage || messageContent?.viewOnceMessageV2 ||
     messageContent?.viewOnceMessageV2Extension ||
@@ -158,16 +145,15 @@ function isViewOnceContent(messageContent) {
   );
 }
 
-function getMediaNode(normalized) {
-  const mediaTypes = [
-    "imageMessage",
-    "videoMessage",
-    "audioMessage",
-    "documentMessage",
-    "stickerMessage"
-  ];
+const mediaTypes = [
+  "imageMessage",
+  "videoMessage",
+  "audioMessage",
+  "documentMessage",
+  "stickerMessage"
+];
 
-  const contentType = getContentType(normalized);
+function getMediaNode(normalized, contentType) {
   if (contentType && mediaTypes.includes(contentType)) {
     return {
       type: contentType,
@@ -329,17 +315,14 @@ async function buildChatAdapter(sock, rawMessage) {
   };
 }
 
-function resolveQuotedMessage(rawMessage) {
-  const quotedKey = getQuotedKey(rawMessage);
+function resolveQuotedMessage(quotedKey, context) {
   if (!quotedKey) return null;
   const cached = messageStore.get(`${quotedKey.remoteJid}:${quotedKey.id}`);
   if (cached) return cached;
-  const normalized = normalizeMessageContent(rawMessage.message) || rawMessage.message;
-  const context = normalized?.[getContentType(normalized)]?.contextInfo;
   return context?.quotedMessage ? { key: quotedKey, message: context.quotedMessage } : null;
 }
 
-function buildDataShape(rawMessage, normalized, mediaInfo) {
+function buildDataShape(rawMessage, normalized, mediaInfo, type) {
   const mediaNode = mediaInfo?.node;
 
   return {
@@ -356,14 +339,18 @@ function buildDataShape(rawMessage, normalized, mediaInfo) {
       normalized?.documentMessage?.caption ||
       "",
     mimetype: mediaNode?.mimetype || "",
-    type: mediaInfo?.type || getContentType(normalized) || "conversation",
-    isViewOnce: isViewOnceContent(rawMessage.message)
+    type,
+    isViewOnce: isViewOnceContent(rawMessage.message, normalized)
   };
 }
 
-function buildMessageAdapter(sock, rawMessage) {
+function buildMessageAdapter(sock, rawMessage, destination = getMessageDestination(sock, rawMessage), receivedAt) {
   const normalized = normalizeMessageContent(rawMessage.message) || rawMessage.message || {};
-  const mediaInfo = getMediaNode(normalized);
+  const contentType = getContentType(normalized);
+  const context = (contentType ? normalized[contentType] : normalized)?.contextInfo;
+  const quotedKey = getQuotedKey(rawMessage, context);
+  const mediaInfo = getMediaNode(normalized, contentType);
+  const type = mediaInfo?.type || contentType || "conversation";
 
   const adapter = {
     raw: rawMessage,
@@ -373,17 +360,17 @@ function buildMessageAdapter(sock, rawMessage) {
       _serialized: rawMessage.key.id
     },
     body: getTextFromMessageContent(normalized),
-    from: getMessageDestination(sock, rawMessage),
+    from: destination,
+    receivedAt,
     fromMe: Boolean(rawMessage.key.fromMe),
     author: rawMessage.key.participant || rawMessage.key.remoteJid,
-    mentionedIds: getMentionedIds(rawMessage),
-    hasQuotedMsg: Boolean(getQuotedKey(rawMessage)),
-    quotedId: getQuotedKey(rawMessage)?.id,
+    mentionedIds: context?.mentionedJid || [],
+    hasQuotedMsg: Boolean(quotedKey),
+    quotedId: quotedKey?.id,
     hasMedia: Boolean(mediaInfo?.node),
-    type: mediaInfo?.type || getContentType(normalized) || "conversation",
-    _data: buildDataShape(rawMessage, normalized, mediaInfo),
+    type,
+    _data: buildDataShape(rawMessage, normalized, mediaInfo, type),
     async reply(content, _unused, options = {}) {
-      const destination = getMessageDestination(sock, rawMessage);
       const quoted =
         !rawMessage.key.fromMe && destination === rawMessage.key.remoteJid
           ? rawMessage
@@ -391,7 +378,7 @@ function buildMessageAdapter(sock, rawMessage) {
       return await sendCompatMessage(sock, destination, content, options, quoted);
     },
     async getQuotedMessage() {
-      const quotedRaw = resolveQuotedMessage(rawMessage);
+      const quotedRaw = resolveQuotedMessage(quotedKey, context);
       if (!quotedRaw) {
         throw new Error("No se encontro el mensaje citado en memoria.");
       }
@@ -692,10 +679,11 @@ export async function bindBaileysEvents({
       messageStore.set(`${rawMessage.key.remoteJid}:${rawMessage.key.id}`, rawMessage);
       if (messageStore.size > 600) messageStore.delete(messageStore.keys().next().value);
       if (type !== "notify") continue;
+      const receivedAt = performance.now();
       trackMessage();
       const chat = getMessageDestination(sock, rawMessage);
       const task = (pendingChats.get(chat) || Promise.resolve())
-        .then(() => { if (!closed) return processMessage(buildMessageAdapter(sock, rawMessage)); })
+        .then(() => { if (!closed) return processMessage(buildMessageAdapter(sock, rawMessage, chat, receivedAt)); })
         .catch(error => logWarn(`Mensaje: ${error.message}`))
         .finally(() => {
           if (pendingChats.get(chat) === task) pendingChats.delete(chat);

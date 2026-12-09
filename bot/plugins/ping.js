@@ -1,7 +1,11 @@
 export default {
   name: "ping",
-  description: "Responde pong",
+  description: "Comprueba si el bot responde y muestra su tiempo de procesamiento.",
   async execute({ message }) {
-    await message.reply("🏓 Pong!");
+    const elapsed = performance.now() - message.receivedAt;
+    const timing = Number.isFinite(elapsed) && elapsed >= 0
+      ? `\nTiempo interno del bot: ${Math.round(elapsed * 10) / 10} ms`
+      : "";
+    await message.reply("🏓 Pong!" + timing);
   }
 };

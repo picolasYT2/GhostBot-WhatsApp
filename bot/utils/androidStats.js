@@ -1,4 +1,4 @@
-import fs from "node:fs";
+import { rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const work = process.env.GHOST_ANDROID_STATE;
@@ -15,17 +15,22 @@ export function trackCommand() {
 export function startAndroidStats() {
   if (!work) return;
   const file = path.join(work, "stats.json");
-  const write = () => {
+  let writing = false;
+  const write = async () => {
+    if (writing) return;
+    writing = true;
     try {
-      fs.writeFileSync(file + ".tmp", JSON.stringify({
+      await writeFile(file + ".tmp", JSON.stringify({
         ...counters,
         ramBytes: process.memoryUsage.rss()
       }), { mode: 0o600 });
-      fs.renameSync(file + ".tmp", file);
+      await rename(file + ".tmp", file);
     } catch (error) {
       console.warn("Estadísticas del panel:", error.message);
+    } finally {
+      writing = false;
     }
   };
-  write();
+  void write();
   setInterval(write, 1400).unref();
 }
