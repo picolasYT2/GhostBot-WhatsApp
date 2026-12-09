@@ -20,17 +20,19 @@ export function addStickerInfo(image, { packId, pack = 'Ghost Bot', author = 'Gh
   image.exif = Buffer.concat([header, metadata]);
 }
 
-export async function encodeBrandedSticker(input, folder, {
+export async function encodeSticker(input, folder, {
   animated, fps, quality, maxSeconds, detail = 512, compression = 4
 }) {
-  const output = path.join(folder, 'branded.webp');
+  const output = path.join(folder, 'sticker.webp');
   const reducedDetail = detail < 512 ? `scale=${detail}:${detail}:force_original_aspect_ratio=decrease,` : '';
   const square = `${reducedDetail}scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1`;
-  const filters = animated ? `fps=${fps},${square}` : square;
+  const filters = animated
+    ? ['-vf', `fps=${fps},${square}`]
+    : ['-i', watermark, '-filter_complex_threads', '2',
+      '-filter_complex', `[0:v]${square}[canvas];[canvas][1:v]overlay=x=W-w-12:y=H-h-12:format=rgb`];
   await transcode([
-    '-i', input, '-i', watermark, '-filter_complex_threads', '2',
+    '-i', input, ...filters,
     ...(maxSeconds ? ['-t', String(maxSeconds)] : []),
-    '-filter_complex', `[0:v]${filters}[canvas];[canvas][1:v]overlay=x=W-w-12:y=H-h-12:format=rgb`,
     '-an', '-c:v', animated ? 'libwebp_anim' : 'libwebp',
     '-compression_level', String(compression), '-q:v', String(quality),
     ...(animated ? ['-loop', '0'] : ['-frames:v', '1']), output

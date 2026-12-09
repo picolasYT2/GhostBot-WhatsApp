@@ -9,7 +9,7 @@ import fs from 'node:fs/promises';
 import { downloadMediaMessage, normalizeMessageContent, prepareWAMessageMedia } from '@whiskeysockets/baileys';
 import webp from 'node-webpmux';
 import { animatedWebpToGif, convert, ffprobe, temporaryMedia } from '../utils/ffmpeg.js';
-import { addStickerInfo, encodeBrandedSticker } from '../utils/stickerBranding.js';
+import { addStickerInfo, encodeSticker } from '../utils/stickerBranding.js';
 
 const probe = promisify(execFile);
 const MAX_SECONDS = 120;
@@ -91,7 +91,7 @@ async function makeSticker(input, folder, bytes, kind, info, pack, author) {
   const maxBytes = animated ? MAX_WEBP_BYTES : 420 * 1024;
   const seconds = Math.min(MAX_SECONDS, duration || MAX_SECONDS);
   for (const [fps, quality, detail] of stickerProfiles(animated, seconds)) {
-    const encoded = await encodeBrandedSticker(input, folder, {
+    const encoded = await encodeSticker(input, folder, {
       animated, fps, quality, detail, compression: 2, maxSeconds: MAX_SECONDS
     });
     if (encoded.length > maxBytes) continue;

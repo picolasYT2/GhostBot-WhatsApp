@@ -1,6 +1,6 @@
 import webp from 'node-webpmux';
 import { animatedWebpToGif, temporaryMedia } from '../utils/ffmpeg.js';
-import { addStickerInfo, encodeBrandedSticker } from '../utils/stickerBranding.js';
+import { addStickerInfo, encodeSticker } from '../utils/stickerBranding.js';
 
 export default {
   name: "sticker",
@@ -20,7 +20,7 @@ export default {
       if (animated) original = await animatedWebpToGif(original);
     }
     const encoded = await temporaryMedia(original, (file, folder) =>
-      encodeBrandedSticker(file, folder, { animated, fps: 10, quality: animated ? 48 : 80 }));
+      encodeSticker(file, folder, { animated, fps: 10, quality: animated ? 48 : 80 }));
     const image = new webp.Image();
     await image.load(encoded);
     addStickerInfo(image, { packId: 'yt.picolas.ghost.sticker' });
