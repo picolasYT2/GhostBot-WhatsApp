@@ -64,6 +64,26 @@ function announcementCommand(name, close) {
 
 export default [
   {
+    name: "moderacion", aliases: ["modai"], category: "group",
+    description: "Configura los avisos automáticos por insultos o lenguaje explícito.",
+    async execute({ message, args, sock, commandPrefix = "." }) {
+      if (!isJidGroup(message.from)) return message.reply("Usá este comando en un grupo.");
+      const scope = communityScope(sock, message.from);
+      const action = args.join(" ").trim().toLowerCase();
+      if (!action || action === "estado") {
+        const enabled = readCommunity(scope).aiModeration !== false;
+        return message.reply(`La moderación automática está ${enabled ? "activada" : "desactivada"}. Los administradores pueden cambiarla con ${commandPrefix}moderacion activar o desactivar.`);
+      }
+      if (action !== "activar" && action !== "desactivar") {
+        return message.reply(`Usá ${commandPrefix}moderacion activar, desactivar o estado.`);
+      }
+      if (!await requireAdmin(sock, message)) return;
+      const enabled = action === "activar";
+      updateCommunity(scope, { aiModeration: enabled });
+      return message.reply(`Moderación automática ${enabled ? "activada" : "desactivada"}.`);
+    }
+  },
+  {
     name: "encuesta", aliases: ["poll"], category: "group",
     description: "Crea una encuesta nativa. Ejemplo: .encuesta ¿Qué jugamos?|Minecraft|Roblox.",
     async execute({ client, sock = client.sock, message, args }) {

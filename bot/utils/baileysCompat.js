@@ -1,3 +1,4 @@
+import { moderateGroupLanguage } from "./groupModeration.js";
 import { requestConfirmedPairingCode } from "./confirmedPairing.js";
 import { handleAgentMessage } from "./agentChat.js";
 import { checkGroupLinks, greetGroupMembers } from "./groupFeatures.js";
@@ -668,6 +669,9 @@ export async function bindBaileysEvents({
     void notifyAway(sock, message, config.prefix).catch(error => logWarn(`AFK: ${error.message}`));
     const prompt = message.body.trim();
     const isCommand = [config.prefix, ".", "!"].some(prefix => prefix && prompt.startsWith(prefix));
+    if (!isCommand) {
+      void moderateGroupLanguage(sock, message).catch(error => logWarn(`Moderación: ${error.message}`));
+    }
     if (message.quotedId && prompt && !isCommand) {
       try {
         if (await handleAgentMessage({ sock, message, prompt, quotedOnly: true })) return;
