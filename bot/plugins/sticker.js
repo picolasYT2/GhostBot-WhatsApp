@@ -1,6 +1,6 @@
 import webp from 'node-webpmux';
 import { animatedWebpToGif, temporaryMedia } from '../utils/ffmpeg.js';
-import { encodeBrandedSticker, stickerCredit } from '../utils/stickerBranding.js';
+import { addStickerInfo, encodeBrandedSticker } from '../utils/stickerBranding.js';
 
 export default {
   name: "sticker",
@@ -19,10 +19,13 @@ export default {
       animated = image.hasAnim;
       if (animated) original = await animatedWebpToGif(original);
     }
-    const bytes = await temporaryMedia(original, (file, folder) =>
+    const encoded = await temporaryMedia(original, (file, folder) =>
       encodeBrandedSticker(file, folder, { animated, fps: 10, quality: animated ? 48 : 80 }));
-    await message.reply(new MessageMedia('image/webp', bytes.toString('base64'), 'sticker.webp'),
+    const image = new webp.Image();
+    await image.load(encoded);
+    addStickerInfo(image, { packId: 'yt.picolas.ghost.sticker' });
+    const bytes = await image.save(null);
+    return message.reply(new MessageMedia('image/webp', bytes.toString('base64'), 'sticker.webp'),
       undefined, { sendMediaAsSticker: true });
-    await message.reply(stickerCredit).catch(error => console.warn('[sticker] Crédito:', error.message));
   }
 };

@@ -4,7 +4,21 @@ import { fileURLToPath } from 'node:url';
 import { transcode } from './ffmpeg.js';
 
 const watermark = fileURLToPath(new URL('../assets/ghost-sticker-watermark.png', import.meta.url));
-export const stickerCredit = 'Creado por Ghost Bot. ¡Vos también podés usarlo!\nSigue el canal de 𝐺ℎ𝑜𝑠𝑡 𝐵𝑂𝑇 en WhatsApp: https://whatsapp.com/channel/0029VbBvO6u2f3EGGL1Hx22u';
+const channel = 'https://whatsapp.com/channel/0029VbBvO6u2f3EGGL1Hx22u';
+
+export function addStickerInfo(image, { packId, pack = 'Ghost Bot', author = 'Ghost Bot', emojis = [] }) {
+  const metadata = Buffer.from(JSON.stringify({
+    'sticker-pack-id': packId,
+    'sticker-pack-name': pack.slice(0, 80),
+    'sticker-pack-publisher': `${author.slice(0, 80)} · ${channel}`,
+    'sticker-pack-publisher-website': channel,
+    'sticker-pack-description': `Creado por Ghost Bot. ¡Vos también podés usarlo! Seguí el canal de Ghost Bot en WhatsApp: ${channel}`,
+    emojis
+  }));
+  const header = Buffer.from('49492a00080000000100415707000000000016000000', 'hex');
+  header.writeUInt32LE(metadata.length, 14);
+  image.exif = Buffer.concat([header, metadata]);
+}
 
 export async function encodeBrandedSticker(input, folder, {
   animated, fps, quality, maxSeconds, detail = 512, compression = 4

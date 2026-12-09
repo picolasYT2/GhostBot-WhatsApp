@@ -9,7 +9,7 @@ import fs from 'node:fs/promises';
 import { downloadMediaMessage, normalizeMessageContent, prepareWAMessageMedia } from '@whiskeysockets/baileys';
 import webp from 'node-webpmux';
 import { animatedWebpToGif, convert, ffprobe, temporaryMedia } from '../utils/ffmpeg.js';
-import { encodeBrandedSticker, stickerCredit } from '../utils/stickerBranding.js';
+import { addStickerInfo, encodeBrandedSticker } from '../utils/stickerBranding.js';
 
 const probe = promisify(execFile);
 const MAX_SECONDS = 120;
@@ -58,18 +58,6 @@ async function inspect(input) {
   return JSON.parse(stdout);
 }
 
-function addExif(image, pack, author) {
-  const text = Buffer.from(JSON.stringify({
-    'sticker-pack-id': 'yt.picolas.ghost.audiosticker',
-    'sticker-pack-name': pack.slice(0, 80),
-    'sticker-pack-publisher': author.slice(0, 80),
-    emojis: ['🔊']
-  }));
-  const header = Buffer.from('49492a00080000000100415707000000000016000000', 'hex');
-  header.writeUInt32LE(text.length, 14);
-  image.exif = Buffer.concat([header, text]);
-}
-
 function durationOf(info, type) {
   return Number(info.streams?.find(stream => stream.codec_type === type)?.duration ?? info.format?.duration)
     || Number(info.format?.duration) || 0;
@@ -108,7 +96,7 @@ async function makeSticker(input, folder, bytes, kind, info, pack, author) {
     });
     if (encoded.length > maxBytes) continue;
     await image.load(encoded);
-    addExif(image, pack, author);
+    addStickerInfo(image, { packId: 'yt.picolas.ghost.audiosticker', pack, author, emojis: ['🔊'] });
     const result = await image.save(null);
     if (result.length <= maxBytes) return { bytes: result, animated: image.hasAnim };
   }
@@ -131,7 +119,7 @@ async function downloadAudio(media, sock) {
     makeAudio(input, folder, await inspect(input)));
 }
 
-async function sendSticker(sock, message, sticker, audio) {
+async function sendSticker(sock, jid, sticker, audio) {
   const options = { upload: sock.waUploadToServer };
   const [visual, sound] = await Promise.all([
     prepareWAMessageMedia({ sticker: sticker.bytes, isAnimated: sticker.animated }, options),
@@ -146,8 +134,7 @@ async function sendSticker(sock, message, sticker, audio) {
   // Baileys can identify the outgoing media as a sticker while protobuf serializes
   // only the audio sticker wrapper (the non-enumerable field is inherited).
   Object.setPrototypeOf(payload, { stickerMessage });
-  await sock.relayMessage(message.from, payload, {});
-  await message.reply(stickerCredit).catch(error => console.warn('[audiosticker] Crédito:', error.message));
+  await sock.relayMessage(jid, payload, {});
 }
 
 function keyFor(message, sock) {
@@ -190,7 +177,7 @@ async function completeSession(message, sock, key, session, media) {
   const audio = await downloadAudio(media, sock);
   if (!audio) return message.reply('Ese archivo no tiene audio. Enviá otro dentro de los 60 segundos.');
   if (sessions.get(key) !== session) return;
-  await sendSticker(sock, message, session.sticker, audio);
+  await sendSticker(sock, message.from, session.sticker, audio);
   if (sessions.get(key) === session) sessions.delete(key);
 }
 
@@ -235,7 +222,7 @@ export default {
         return { sticker, sound };
       });
       if (sound) {
-        await sendSticker(sock, message, sticker, sound);
+        await sendSticker(sock, message.from, sticker, sound);
         sessions.delete(key);
         return;
       }
