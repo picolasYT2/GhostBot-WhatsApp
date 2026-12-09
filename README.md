@@ -80,7 +80,7 @@ Recetas de las herramientas ARM64: https://github.com/termux/termux-packages
 
 Para vincular un subbot desde WhatsApp, mandá `.code` en privado. Si WhatsApp no muestra el número, usá `.code 5491123456789` con el número internacional real de la cuenta que vas a vincular.
 
-Desde la versión 0.7.4, `.code` espera el primer QR de Baileys y después solicita un código usando el flujo de YukiBot-MD. `.code qr` envía un QR para mostrar en otra pantalla y escanear con el WhatsApp del número solicitado. El bot intenta borrar sus mensajes de vínculo después de un minuto.
+Desde la versión 0.7.4, `.code` espera el primer QR de Baileys y después solicita un código usando el flujo de YukiBot-MD. `.qr` o `.code qr` envía un QR en un chat privado para mostrar en otra pantalla y escanear con el WhatsApp del número solicitado. Si WhatsApp no muestra tu número, usá `.qr <número con código de país>`. En grupos, `.qr` te indica por privado cómo pedir el QR. El bot intenta borrar sus mensajes de vínculo después de un minuto.
 
 `.ytmp4` y `.ytmp3` usan el servicio de conversión de [YtMP4](https://ytmp4.co.za/es). Aceptan un enlace o un nombre de YouTube. Ghost Bot verifica el archivo recibido y prepara video H.264 con audio AAC para WhatsApp si hace falta.
 

@@ -8,28 +8,33 @@ export default {
   name: "code",
   aliases: ["subbot", "serbot"],
   category: "subbots",
-  description: "Vincula un subbot por código o con .code qr.",
+  description: "Vincula un subbot por código o con .qr.",
 
-  async execute({ client, sock = client?.sock, message, args, config, commandPrefix, MessageMedia, fs, path, cacheDir }) {
-    const command = `${commandPrefix || config?.prefix || "."}code`;
+  async execute({ client, sock = client?.sock, message, args, config, commandPrefix, MessageMedia, fs, path, cacheDir }, { qrOnly = false } = {}) {
+    const prefix = commandPrefix || config?.prefix || ".";
+    const command = prefix + (qrOnly ? "qr" : "code");
     const example = "5491123456789";
-    const stop = args[0]?.toLowerCase() === "stop";
-    const qr = args[0]?.toLowerCase() === "qr";
-    const input = (stop || qr ? args.slice(1) : args).join(" ").trim();
-    const usage = `${command}${stop ? " stop" : qr ? " qr" : ""} ${example}`;
+    const subcommand = qrOnly ? "" : args[0]?.toLowerCase();
+    const stop = subcommand === "stop";
+    const legacyQr = subcommand === "qr";
+    const qr = qrOnly || legacyQr;
+    const input = (stop || legacyQr ? args.slice(1) : args).join(" ").trim();
+    const usage = `${command}${stop ? " stop" : legacyQr ? " qr" : ""} ${example}`;
+    const privateCommand = legacyQr ? prefix + "qr" : command;
+    const pairingMethod = qr ? "QR de vinculación" : "código de vinculación";
     if (!isPrivatePairingChat(message.from)) {
       if (isJidGroup(message.from) && sock?.sendMessage) {
         const ids = senderIds(sock, message).filter(isPrivatePairingChat);
         const author = ids.find(id => id.endsWith("@s.whatsapp.net")) || ids[0];
         if (author) {
           try {
-            await sock.sendMessage(author, { text: `Hola. Podés pedir tu código de vinculación desde este chat privado. Mandame ${command}.` });
+            await sock.sendMessage(author, { text: `Hola. Podés pedir tu ${pairingMethod} desde este chat privado. Mandame ${privateCommand}.` });
             return;
           } catch (error) {
-            console.warn("No se pudo enviar el aviso privado de .code:", error.message);
+            console.warn("No se pudo enviar el aviso privado de vinculación:", error.message);
           }
         }
-        return message.reply(`Escribime por privado y mandá ${command} para pedir tu código de vinculación.`);
+        return message.reply(`Escribime por privado y mandá ${privateCommand} para pedir tu ${pairingMethod}.`);
       }
       return message.reply(`Usá este comando en un chat privado. Ejemplo: ${usage}`);
     }
@@ -89,7 +94,7 @@ export default {
     } catch (error) {
       console.error("Error en code.js:", error);
       return message.reply(`No pude completar el vínculo. ${error.message}` +
-        (qr || stop ? "" : `\nTambién podés usar ${command} qr seguido del número.`));
+        (qr || stop ? "" : `\nTambién podés usar ${prefix}qr seguido del número.`));
     }
   }
 };
