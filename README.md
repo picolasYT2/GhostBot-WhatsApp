@@ -14,7 +14,7 @@ Paquete Android `yt.picolas.ghost.androidapp`. Se instala en paralelo a Ghost Bo
 
 ## Menú y Gemini
 
-`.menu` y `.menu2` muestran las categorías completas y el tiempo activo con los marcos, los alias y el formato de [YukiBot-MD](https://github.com/iamDestroy/YukiBot-MD), adaptados a los comandos de Ghost Bot. El aviso MIT de YukiBot-MD se conserva en `bot/assets/YukiBot-MD-LICENSE.txt`. `.menu game`, `.menu tools` y `.menu ai` muestran el detalle. La foto del bot y los controles de WhatsApp usan los mecanismos del menú anterior.
+`.menu` y `.menu2` listan todos los comandos en orden alfabético. En grupos, el botón **Ver categorías** abre el detalle, con los alias y las descripciones. También podés abrirlo con `.menu game`, `.menu tools` o `.menu ai`. Los marcos del menú se adaptaron de [YukiBot-MD](https://github.com/iamDestroy/YukiBot-MD), cuyo aviso MIT se conserva en `bot/assets/YukiBot-MD-LICENSE.txt`.
 
 ### Consultas de IA
 

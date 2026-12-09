@@ -23,10 +23,9 @@ function normalize(text) {
   return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "").replace(/s$/, "");
 }
 
-function groupCommands(client) {
-  const commands = [...new Set(client.commands.values())];
+function groupCommands(commands) {
   const categories = new Map();
-  for (const command of commands.sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const command of commands) {
     const slug = command.category || "main";
     if (!categories.has(slug)) categories.set(slug, []);
     categories.get(slug).push(command);
@@ -150,7 +149,7 @@ function commandList(title, description, commands, prefix) {
 }
 
 async function replyMenu({ socket, message }, menu) {
-  if (isJidGroup(message.from) && socket?.user?.id && socket.relayMessage) {
+  if (isJidGroup(message.from) && socket?.user?.id && socket.relayMessage && menu.groupText.length <= 1024) {
     try {
       return await sendInteractiveMenu(socket, message, menu);
     } catch (error) {
@@ -164,16 +163,16 @@ const menu = {
   name: "menu",
   aliases: ["help", "ayuda", "comandos", "allmenu", "menú"],
   category: "main",
-  description: "Muestra los comandos por categoría.",
+  description: "Muestra todos los comandos del bot.",
 
   async execute({ client, message, args, config, sock, commandPrefix }) {
     const socket = sock || client.sock;
     const prefix = commandPrefix || config.prefix || "!";
-    const categories = groupCommands(client);
-    const order = listCategories(categories);
+    const commands = [...new Set(client.commands.values())].sort((a, b) => a.name.localeCompare(b.name));
+    const categories = groupCommands(commands);
     const category = resolveCategory(args.join(" ").trim(), categories);
     if (args.length && !category) {
-      return message.reply(`Categoría no encontrada. Escribí ${prefix}menu para ver todas las categorías.`);
+      return message.reply(`Categoría no encontrada. Escribí ${prefix}menu para ver todos los comandos.`);
     }
 
     if (category) {
@@ -192,25 +191,20 @@ const menu = {
       });
     }
 
-    const rows = order.map((slug) => ({
-      slug,
+    const rows = listCategories(categories).map((slug) => ({
       title: categoryInfo[slug]?.[0] || slug,
       description: `${categoryInfo[slug]?.[1] || "Comandos"} · ${categories.get(slug).length}`,
       id: `${prefix}menu ${slug}`
     }));
-    const total = [...categories.values()].reduce((sum, commands) => sum + commands.length, 0);
-    const intro = menuIntroduction({ message, client, config, prefix, total });
-    const sections = order.map(slug => {
-      const [title, description] = categoryInfo[slug] || [slug, "Comandos"];
-      return commandList(title, description, categories.get(slug), prefix);
-    });
-    const groupCategories = rows.map(row => `• ${row.title} · ${row.id}`).join("\n");
-    const groupText = `${intro}\n\n${groupCategories}`;
+    const intro = menuIntroduction({ message, client, config, prefix, total: commands.length });
+    const names = commands.map(command => prefix + command.name).join(" ");
+    const listing = `*Todos los comandos*\n\n${names}`;
+    const text = `${intro}\n\n${listing}`;
     return replyMenu({ socket, message }, {
       title: config.botName || "Ghost Bot",
-      text: [intro, ...sections, `Para ver detalles: ${prefix}menu tools`].join("\n\n"),
+      text,
       showPhoto: true,
-      groupText: groupText.length <= 1000 ? groupText : `Categorías del menú\n\n${groupCategories}`,
+      groupText: text.length <= 1024 ? text : listing,
       button: {
         name: "single_select",
         buttonParamsJson: JSON.stringify({ title: "Ver categorías", sections: [{ title: "Categorías", rows }] })

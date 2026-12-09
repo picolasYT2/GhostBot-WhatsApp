@@ -4,7 +4,7 @@ export default {
   ...menu,
   name: "menu2",
   aliases: [],
-  description: "Abre el menú interactivo de categorías.",
+  description: menu.description,
 
   execute(context) {
     let { args } = context;
