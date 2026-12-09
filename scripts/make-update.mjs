@@ -18,6 +18,8 @@ for (const directory of ["plugins", "utils", "assets"]) {
   for (const entry of await fs.readdir(path.join(bot, directory), { withFileTypes: true })) {
     const file = directory + "/" + entry.name;
     if (!entry.isFile() || !updatePath.test(file)) throw new Error("Ruta inesperada: " + file);
+    // The Android APK supplies this provider module to the updated engine.
+    if (file === "utils/ytmp4Site.js") continue;
     bundled.push(file);
   }
 }

@@ -1,8 +1,29 @@
 import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { getYoutubeUrl, sanitizeFileName } from "./fare.js";
-import { withYoutubeDownload } from "./ytmp4Site.js";
 
 const inProgress = new Set();
+
+// Signed engine updates reuse the downloader already bundled with Android.
+const engine = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
+const fromUpdate = path.basename(path.dirname(engine)) === ".updates" && /^\d+-[a-f0-9]{64}$/.test(path.basename(engine));
+const providerModule = new URL(fromUpdate ? "../../../utils/ytmp4Site.js" : "./ytmp4Site.js", import.meta.url);
+
+async function downloadWithRetry(url, format, useFile) {
+  const { withYoutubeDownload } = await import(providerModule.href);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let sending = false;
+    try {
+      return await withYoutubeDownload(url, format, file => {
+        sending = true;
+        return useFile(file);
+      });
+    } catch (error) {
+      if (sending || attempt === 3 || /límite de tamaño/.test(error.message)) throw error;
+    }
+  }
+}
 
 export function youtubeDownloadCommand(format, aliases) {
   const name = `yt${format}`;
@@ -23,7 +44,7 @@ export function youtubeDownloadCommand(format, aliases) {
       try {
         const url = await getYoutubeUrl(text);
         await message.reply(`Preparando ${format.toUpperCase()}…`);
-        await withYoutubeDownload(url, format, async ({ file, title }) => {
+        await downloadWithRetry(url, format, async ({ file, title }) => {
           const filename = `${sanitizeFileName(title.replace(/[\u0000-\u001f\u007f]/g, ""))}.${format}`;
           const socket = sock || client?.sock;
           if (socket?.sendMessage) {
