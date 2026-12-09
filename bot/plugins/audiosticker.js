@@ -179,9 +179,9 @@ async function completeSession(message, sock, key, session, media) {
 
 export default {
   name: 'audiosticker',
-  aliases: ['as', 'stikeraudio', 'stickeraudio', 'figurinhasom', 'saudio'],
+  aliases: ['as', 'sa', 'stikeraudio', 'stickeraudio', 'figurinhasom', 'saudio'],
   category: 'media',
-  description: 'Crea stickers con audio de hasta 25 segundos. Alias .as.',
+  description: 'Crea stickers con audio de hasta 25 segundos. Alias .as y .sa.',
 
   async execute({ message, sock, args, config }) {
     const text = args.join(' ').trim();
@@ -201,7 +201,7 @@ export default {
       if (session && audio) return withJob(message, () => completeSession(message, sock, key, session, audio));
       return message.reply(session
         ? 'Enviá un audio o un video. Usá .as cancelar para cerrar la sesión.'
-        : 'Respondé con .as a una foto, un sticker o un video. Con foto o sticker tenés 60 segundos para enviar un audio. Con video se usa su sonido. Personalizá con .as Paquete|Autor.');
+        : 'Respondé con .as o .sa a una foto, un sticker o un video. Con foto o sticker tenés 60 segundos para enviar un audio. Con video se usa su sonido. Personalizá con .as Paquete|Autor.');
     }
     return withJob(message, async () => {
       const [pack, author] = text.split('|', 2).map(value => value.trim());
