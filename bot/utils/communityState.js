@@ -18,6 +18,13 @@ export function readCommunity(scope) {
   return readState()[scope] || {};
 }
 
+export function communityGroups(sock) {
+  const prefix = communityScope(sock, "");
+  return Object.entries(readState())
+    .filter(([scope]) => scope.startsWith(prefix))
+    .map(([scope, settings]) => [scope.slice(prefix.length), settings]);
+}
+
 export function updateCommunity(scope, patch) {
   const next = { ...readState(), [scope]: { ...readCommunity(scope), ...patch } };
   mkdirSync(dirname(filename), { recursive: true });

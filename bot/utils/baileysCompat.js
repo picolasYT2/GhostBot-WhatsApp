@@ -1,5 +1,6 @@
 import { answerBotQuestion } from "./botHelp.js";
 import { getCommandPrefix } from "./commandPrefix.js";
+import { startGroupPromos, stopGroupPromos } from "./groupPromos.js";
 import { moderateGroupLanguage } from "./groupModeration.js";
 import { requestConfirmedPairingCode } from "./confirmedPairing.js";
 import { handleAgentMessage } from "./agentChat.js";
@@ -617,6 +618,8 @@ export async function bindBaileysEvents({
 
     if (connection === "open") {
       timerSession(sock, true);
+      try { startGroupPromos(sock); }
+      catch (error) { logWarn(`No se pudieron cargar las promociones: ${error.message}`); }
       if (patchMainState) {
         patchBotState({ status: "ready" });
         publishAndroid("ready");
@@ -628,6 +631,7 @@ export async function bindBaileysEvents({
 
     if (connection === "close") {
       timerSession(sock, false);
+      stopGroupPromos(sock);
       closed = true;
       if (patchMainState) {
         patchBotState({ status: "disconnected" });

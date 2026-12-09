@@ -1,6 +1,7 @@
 import { isJidGroup } from "@whiskeysockets/baileys";
 import { communityScope, readCommunity, updateCommunity } from "../utils/communityState.js";
 import { adminFor, botIds, groupAdmins, identities, memberTag } from "../utils/groupFeatures.js";
+import { setGroupPromo } from "../utils/groupPromos.js";
 
 async function requireAdmin(sock, message, needsBotAdmin = false) {
   if (!isJidGroup(message.from)) {
@@ -63,6 +64,35 @@ function announcementCommand(name, close) {
 }
 
 export default [
+  {
+    name: "promo", category: "group",
+    description: "Programa la promoción de Ghost Bot en el grupo.",
+    example: ".promo 10m",
+    async execute({ message, args, sock, commandPrefix = "." }) {
+      if (!isJidGroup(message.from)) return message.reply("Usá este comando en un grupo.");
+      const command = `${commandPrefix}promo`;
+      const scope = communityScope(sock, message.from);
+      const action = args.join(" ").trim().toLowerCase();
+      if (!action || action === "estado") {
+        const interval = readCommunity(scope).promoInterval;
+        return message.reply(interval
+          ? `Promoción activa cada ${interval / 60_000} minutos. Para apagarla, usá ${command} off.`
+          : `Promoción apagada. Un administrador puede activarla con ${command} 10m.`);
+      }
+      const disable = action === "off" || action === "desactivar";
+      const match = /^(\d+)(m|h)$/.exec(action);
+      const interval = match ? Number(match[1]) * (match[2] === "h" ? 3_600_000 : 60_000) : 0;
+      if (!disable && (interval < 60_000 || interval > 2_147_483_647)) {
+        return message.reply(`Indicá cada cuánto querés enviar el mensaje. Ejemplos ${command} 10m o ${command} 2h.`);
+      }
+      if (!await requireAdmin(sock, message)) return;
+      updateCommunity(scope, { promoInterval: interval });
+      setGroupPromo(sock, message.from, interval);
+      return message.reply(disable
+        ? "Promoción desactivada en este grupo."
+        : `Promoción activada en este grupo cada ${interval / 60_000} minutos.`);
+    }
+  },
   {
     name: "moderacion", aliases: ["modai"], category: "group",
     description: "Configura los avisos automáticos por insultos o lenguaje explícito.",
