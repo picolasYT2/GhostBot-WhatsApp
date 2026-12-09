@@ -6,6 +6,8 @@ import { Boom } from "@hapi/boom";
 import { bindBaileysEvents, createBaileysSessionRuntime } from "./baileysCompat.js";
 import { patchSubbotState } from "./appState.js";
 import { logInfo, logWarn } from "./logger.js";
+import { getCommandPrefix } from "./commandPrefix.js";
+import audioSticker from "../plugins/audiosticker.js";
 
 const subbotStore = global.subbotStore || (global.subbotStore = new Map());
 
@@ -100,9 +102,9 @@ function buildCommandContext({
 
   return async function handleCommand(message) {
     try {
+      if (await audioSticker.onMedia(message, subClient.sock)) return;
       if (!message?.body) return;
-      const prefixes = [...new Set([config.prefix || "!", "!", "."])].sort((a, b) => b.length - a.length);
-      const commandPrefix = prefixes.find(prefix => message.body.startsWith(prefix));
+      const commandPrefix = getCommandPrefix(message.body, config.prefix);
       if (!commandPrefix) return;
 
       const args = message.body

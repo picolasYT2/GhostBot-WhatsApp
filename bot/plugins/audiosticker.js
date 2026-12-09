@@ -5,9 +5,11 @@
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import fs from 'node:fs/promises';
 import { downloadMediaMessage, normalizeMessageContent, prepareWAMessageMedia } from '@whiskeysockets/baileys';
 import webp from 'node-webpmux';
-import { convert, ffprobe, temporaryMedia } from '../utils/ffmpeg.js';
+import { animatedWebpToGif, convert, ffprobe, temporaryMedia } from '../utils/ffmpeg.js';
+import { encodeBrandedSticker, stickerCredit } from '../utils/stickerBranding.js';
 
 const probe = promisify(execFile);
 const MAX_SECONDS = 25;
@@ -15,7 +17,6 @@ const SESSION_MS = 60_000;
 const MAX_INPUT = 24 * 1024 * 1024;
 const sessions = new Map();
 const jobs = new Set();
-const square = 'scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1';
 
 function source(message) {
   if (!message?.hasMedia || message._data.isViewOnce) return null;
@@ -71,9 +72,12 @@ function addExif(image, pack, author) {
 async function makeSticker(bytes, kind, pack, author) {
   return temporaryMedia(bytes, async (input, folder) => {
     const image = new webp.Image();
+    let animated = kind === 'video';
     if (kind === 'webp') {
       await image.load(bytes);
       if (image.width > 512 || image.height > 512) throw new Error('El sticker debe medir como máximo 512 × 512.');
+      animated = image.hasAnim;
+      if (animated) await fs.writeFile(input, await animatedWebpToGif(bytes));
     } else {
       const info = await inspect(input);
       const duration = Number(info.format?.duration);
@@ -81,17 +85,12 @@ async function makeSticker(bytes, kind, pack, author) {
       if (info.streams?.some(stream => stream.width > 4096 || stream.height > 4096)) {
         throw new Error('Reducí la resolución del archivo a 4096 píxeles por lado o menos.');
       }
-      const video = kind === 'video';
-      const profiles = video ? [[10, 48], [8, 32], [6, 20], [4, 12]] : [[1, 82], [1, 55], [1, 30]];
-      for (const [fps, quality] of profiles) {
-        const filter = video ? `fps=${fps},${square}` : square;
-        const result = await convert(input, folder, 'webp', [
-          '-t', String(MAX_SECONDS), '-vf', filter, '-an', '-c:v', video ? 'libwebp_anim' : 'libwebp',
-          '-compression_level', '4', '-q:v', String(quality), ...(video ? ['-loop', '0'] : ['-frames:v', '1'])
-        ]);
-        await image.load(result);
-        if (result.length < (video ? 880 : 390) * 1024) break;
-      }
+    }
+    const profiles = animated ? [[10, 48], [8, 32], [6, 20], [4, 12]] : [[1, 82], [1, 55], [1, 30]];
+    for (const [fps, quality] of profiles) {
+      const result = await encodeBrandedSticker(input, folder, { animated, fps, quality, maxSeconds: MAX_SECONDS });
+      await image.load(result);
+      if (result.length < (animated ? 880 : 390) * 1024) break;
     }
     addExif(image, pack, author);
     const result = await image.save(null);
@@ -114,7 +113,7 @@ async function makeAudio(bytes) {
   });
 }
 
-async function sendSticker(sock, jid, sticker, audio) {
+async function sendSticker(sock, message, sticker, audio) {
   const options = { upload: sock.waUploadToServer };
   const [visual, sound] = await Promise.all([
     prepareWAMessageMedia({ sticker: sticker.bytes, isAnimated: sticker.animated }, options),
@@ -129,11 +128,12 @@ async function sendSticker(sock, jid, sticker, audio) {
   // Baileys can identify the outgoing media as a sticker while protobuf serializes
   // only the audio sticker wrapper (the non-enumerable field is inherited).
   Object.setPrototypeOf(payload, { stickerMessage });
-  await sock.relayMessage(jid, payload, {});
+  await sock.relayMessage(message.from, payload, {});
+  await message.reply(stickerCredit).catch(error => console.warn('[audiosticker] Crédito:', error.message));
 }
 
-function keyFor(message) {
-  return `${message.from}:${message.fromMe ? 'self' : message.author}`;
+function keyFor(message, sock) {
+  return `${sock.user?.id || ''}:${message.from}:${message.fromMe ? 'self' : message.author}`;
 }
 
 function activeSession(key) {
@@ -152,13 +152,12 @@ function startSession(key, sticker) {
   }, SESSION_MS).unref();
 }
 
-async function withJob(message, task) {
-  const key = keyFor(message);
+async function withJob(message, key, task) {
   if (jobs.has(key)) return message.reply('Ya estoy procesando tu sticker.');
   if (jobs.size >= 2) return message.reply('Estoy procesando otros stickers. Probá de nuevo en unos segundos.');
   jobs.add(key);
   try {
-    await task(key);
+    await task();
   } catch (error) {
     console.error('[audiosticker]', error.message?.split('\n')[0]);
     await message.reply(error.killed ? 'La conversión tardó demasiado.'
@@ -173,19 +172,19 @@ async function completeSession(message, sock, key, session, media) {
   const audio = await makeAudio(await download(media, sock));
   if (!audio) return message.reply('Ese archivo no tiene audio. Enviá otro dentro de los 60 segundos.');
   if (sessions.get(key) !== session) return;
-  await sendSticker(sock, message.from, session.sticker, audio);
+  await sendSticker(sock, message, session.sticker, audio);
   if (sessions.get(key) === session) sessions.delete(key);
 }
 
 export default {
   name: 'audiosticker',
-  aliases: ['as', 'sa', 'stikeraudio', 'stickeraudio', 'figurinhasom', 'saudio'],
+  aliases: ['as', 'sa', 's+a', 'stikeraudio', 'stickeraudio', 'figurinhasom', 'saudio'],
   category: 'media',
-  description: 'Crea stickers con audio de hasta 25 segundos. Alias .as y .sa.',
+  description: 'Crea stickers con audio de hasta 25 segundos. Alias .as, .sa y #s+a.',
 
   async execute({ message, sock, args, config }) {
     const text = args.join(' ').trim();
-    const key = keyFor(message);
+    const key = keyFor(message, sock);
     if (/^(cancelar|cancel|batal|stop)$/i.test(text)) {
       return message.reply(sessions.delete(key) ? 'Sesión cancelada.' : 'No hay una sesión de sticker activa.');
     }
@@ -195,22 +194,22 @@ export default {
     const audio = [own, quoted].find(media => media?.kind === 'audio');
     const session = activeSession(key);
     if (session && !own && quoted?.kind === 'video') {
-      return withJob(message, () => completeSession(message, sock, key, session, quoted));
+      return withJob(message, key, () => completeSession(message, sock, key, session, quoted));
     }
     if (!visual) {
-      if (session && audio) return withJob(message, () => completeSession(message, sock, key, session, audio));
+      if (session && audio) return withJob(message, key, () => completeSession(message, sock, key, session, audio));
       return message.reply(session
         ? 'Enviá un audio o un video. Usá .as cancelar para cerrar la sesión.'
-        : 'Respondé con .as o .sa a una foto, un sticker o un video. Con foto o sticker tenés 60 segundos para enviar un audio. Con video se usa su sonido. Personalizá con .as Paquete|Autor.');
+        : 'Respondé con #s+a, .as o .sa a una foto, un sticker o un video. Con foto o sticker tenés 60 segundos para enviar un audio. Con video se usa su sonido. Personalizá con .as Paquete|Autor.');
     }
-    return withJob(message, async () => {
+    return withJob(message, key, async () => {
       const [pack, author] = text.split('|', 2).map(value => value.trim());
       const bytes = await download(visual, sock);
       const sticker = await makeSticker(bytes, visual.kind, pack || config.botName, author || config.ownerName);
       const sound = audio ? await makeAudio(await download(audio, sock))
         : visual.kind === 'video' ? await makeAudio(bytes) : null;
       if (sound) {
-        await sendSticker(sock, message.from, sticker, sound);
+        await sendSticker(sock, message, sticker, sound);
         sessions.delete(key);
         return;
       }
@@ -220,12 +219,13 @@ export default {
   },
 
   async onMedia(message, sock) {
-    const key = keyFor(message);
+    if (!message?.hasMedia || message.body?.trim()) return false;
+    const key = keyFor(message, sock);
     const session = activeSession(key);
-    if (!session || message.body?.trim()) return false;
+    if (!session) return false;
     const media = source(message);
     if (!media || !['audio', 'video'].includes(media.kind)) return false;
-    await withJob(message, () => completeSession(message, sock, key, session, media));
+    await withJob(message, key, () => completeSession(message, sock, key, session, media));
     return true;
   }
 };

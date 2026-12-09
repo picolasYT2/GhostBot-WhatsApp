@@ -94,3 +94,4 @@ El contenedor opcional en `deploy/duckapi` se puede usar con instalaciones Node 
 - `.agent zip` envía en un archivo comprimido los archivos guardados del proyecto.
 - `.transcribir` convierte un audio de hasta tres minutos a texto. Envía el audio al servicio público [Whisper Large V3](https://huggingface.co/spaces/hf-audio/whisper-large-v3).
 - `.voz` usa [Edge TTS](https://github.com/andresayac/edge-tts) con la voz argentina Elena. El texto se envía al servicio de voz de Microsoft. Podés escribirlo junto al comando o responder a un mensaje.
+- `#s+a`, `.as` y `.sa` crean stickers con audio. Los stickers creados por esos comandos y por `.sticker` llevan la marca «Creado por Ghost Bot» y se envían con un mensaje aparte que incluye el enlace al canal oficial.

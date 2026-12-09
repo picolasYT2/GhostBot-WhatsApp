@@ -1,4 +1,5 @@
 import { answerBotQuestion } from "./botHelp.js";
+import { getCommandPrefix } from "./commandPrefix.js";
 import { moderateGroupLanguage } from "./groupModeration.js";
 import { requestConfirmedPairingCode } from "./confirmedPairing.js";
 import { handleAgentMessage } from "./agentChat.js";
@@ -656,7 +657,7 @@ export async function bindBaileysEvents({
     void checkGroupLinks(sock, message).catch(error => logWarn(`Antilink: ${error.message}`));
     void notifyAway(sock, message, config.prefix).catch(error => logWarn(`AFK: ${error.message}`));
     const prompt = message.body.trim();
-    const isCommand = [config.prefix, ".", "!"].some(prefix => prefix && prompt.startsWith(prefix));
+    const isCommand = Boolean(getCommandPrefix(prompt, config.prefix));
     if (!isCommand) {
       void moderateGroupLanguage(sock, message).catch(error => logWarn(`Moderación: ${error.message}`));
     }

@@ -21,6 +21,7 @@ import {
 } from "./utils/logger.js";
 import { startWebServer } from "./utils/webServer.js";
 import audioSticker from "./plugins/audiosticker.js";
+import { getCommandPrefix } from "./utils/commandPrefix.js";
 import { startAndroidDashboard } from "./utils/androidDashboard.js";
 import { restoreAndroidSubbots } from "./utils/subbotManager.js";
 import { publishAndroid } from "./utils/androidStatus.js";
@@ -99,8 +100,7 @@ async function handleCommand(message, client, shared) {
     if (await audioSticker.onMedia(message, shared.sock)) return;
     if (!message?.body) return;
 
-    const commandPrefixes = [...new Set([config.prefix || "!", "!", "."])].sort((a, b) => b.length - a.length);
-    const commandPrefix = commandPrefixes.find((prefix) => message.body.startsWith(prefix));
+    const commandPrefix = getCommandPrefix(message.body, config.prefix);
     if (!commandPrefix) return;
 
     const commandText = message.body.slice(commandPrefix.length).trim();
