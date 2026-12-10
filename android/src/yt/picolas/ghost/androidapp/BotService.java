@@ -221,26 +221,37 @@ public final class BotService extends Service {
             Files.deleteIfExists(new File(work, "subbots.json").toPath());
             prepareBot(this, bot, () -> closing || resettingSession || generation != token);
             if (closing || resettingSession || generation != token) return;
-            ProcessBuilder builder = nodeProcess(this, bot, "boot.js");
-            Map<String, String> env = builder.environment();
-            env.put("LOGIN_METHOD", "resume".equals(mode) ? "resume" : "code".equals(mode) ? "code" : "qr");
-            if (phone != null) env.put("PHONE_NUMBER", phone);
-            log("Iniciando Node.js y Baileys…");
-            Process launched = builder.start();
-            child = launched;
-            if (closing || resettingSession || generation != token) return;
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(launched.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    if (closing || generation != token) return;
-                    log(line.replaceAll("\\u001B\\[[;\\d]*m", ""));
+            while (!closing && !resettingSession && generation == token) {
+                ProcessBuilder builder = nodeProcess(this, bot, "boot.js");
+                Map<String, String> env = builder.environment();
+                env.put("LOGIN_METHOD", "resume".equals(mode) ? "resume" : "code".equals(mode) ? "code" : "qr");
+                if (phone != null) env.put("PHONE_NUMBER", phone);
+                log("Iniciando Node.js y Baileys…");
+                Process launched = builder.start();
+                child = launched;
+                if (closing || resettingSession || generation != token) {
+                    launched.destroyForcibly();
+                    return;
                 }
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(launched.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (closing || generation != token) return;
+                        log(line.replaceAll("\\u001B\\[[;\\d]*m", ""));
+                    }
+                }
+                int exit = launched.waitFor();
+                if (closing || resettingSession || generation != token) return;
+                if (exit != 75) {
+                    localStatus = "error";
+                    localError = "El motor se cerró (código " + exit + "). Revisá la consola.";
+                    log(localError);
+                    break;
+                }
+                log("Reiniciando el motor para aplicar la actualización firmada…");
+                mode = "resume";
+                phone = null;
             }
-            int exit = launched.waitFor();
-            if (closing || generation != token) return;
-            localStatus = "error";
-            localError = "El motor se cerró (código " + exit + "). Revisá la consola.";
-            log(localError);
         } catch (Exception error) {
             if (closing || generation != token) return;
             localStatus = "error";

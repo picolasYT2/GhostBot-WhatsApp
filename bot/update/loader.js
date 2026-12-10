@@ -3,9 +3,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { readHttpText } from "../utils/readHttpText.js";
 
-export const updateAddress = "https://raw.githubusercontent.com/picolasYT2/GhostBot-WhatsApp/main/updates/latest-android-25.json";
-export const baseVersion = 34;
-export const runtime = "ghost-android-25";
+export const updateAddress = "https://raw.githubusercontent.com/picolasYT2/GhostBot-WhatsApp/main/updates/latest-android-097.json";
+export const baseVersion = 49;
+export const runtime = "ghost-android-097";
 export const maxBundleBytes = 4 * 1024 * 1024;
 export const updatePath = /^(?:index\.js|config\.js|package\.json|(?:plugins|utils)\/[a-zA-Z0-9_.-]+\.js|assets\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)$/;
 
@@ -56,7 +56,7 @@ async function materialize(root, update) {
   return { directory, version: update.version };
 }
 
-export async function loadBotUpdate(botRoot, request = fetch) {
+export async function loadBotUpdate(botRoot, request = fetch, { keepDirectory, onError } = {}) {
   const folder = path.join(botRoot, ".updates");
   try {
     await fs.mkdir(folder, { recursive: true, mode: 0o700 });
@@ -70,7 +70,7 @@ export async function loadBotUpdate(botRoot, request = fetch) {
     let installed;
     try {
       const response = await request(updateAddress, {
-        redirect: "error", signal: AbortSignal.timeout(5000),
+        redirect: "error", signal: AbortSignal.timeout(15_000),
         headers: { Accept: "application/json" }
       });
       if (response.ok) {
@@ -90,21 +90,25 @@ export async function loadBotUpdate(botRoot, request = fetch) {
         }
       } else {
         await response.body?.cancel().catch(() => {});
+        onError?.();
       }
     } catch {
-      console.log("Actualizaciones de Ghost Bot: se usará el motor disponible en el teléfono.");
+      if (onError) onError();
+      else console.log("Actualizaciones de Ghost Bot: se usará el motor disponible en el teléfono.");
     }
 
     if (!selected) return null;
     const result = installed && selected !== cached ? installed : await materialize(folder, selected);
     for (const name of await fs.readdir(folder)) {
-      if (/^\d+-[a-f0-9]{64}$/.test(name) && name !== path.basename(result.directory)) {
+      if (/^\d+-[a-f0-9]{64}$/.test(name) && name !== path.basename(result.directory) &&
+          path.join(folder, name) !== keepDirectory) {
         await fs.rm(path.join(folder, name), { recursive: true, force: true }).catch(() => {});
       }
     }
     return result;
   } catch {
-    console.warn("No se pudieron cargar las actualizaciones de Ghost Bot.");
+    if (onError) onError();
+    else console.warn("No se pudieron cargar las actualizaciones de Ghost Bot.");
     return null;
   }
 }

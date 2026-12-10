@@ -59,14 +59,29 @@ export default {
   name: "update",
   aliases: ["actualizar", "gitpull"],
   category: "system",
-  description: "Actualiza el bot, instala cambios y reinicia. Solo owner.",
+  description: "Busca la última versión y reinicia el bot si hay una actualización. Solo owner.",
 
-  async execute({ message, config }) {
-    if (!message.fromMe) {
+  async execute({ message, config, client }) {
+    if (!message.fromMe || client?.isSubbot) {
       return await message.reply("Solo el owner puede actualizar el bot desde su propia cuenta.");
     }
 
-    if (process.env.GHOST_ANDROID_STATE) return message.reply("Actualizá el bot instalando una nueva versión de Ghost Bot para Android.");
+    if (process.env.GHOST_ANDROID_STATE) {
+      const updater = globalThis[Symbol.for("ghost.androidUpdate")];
+      if (!updater) return message.reply("Esta versión del panel comprueba actualizaciones al reiniciar el motor.");
+      const { version, next, unavailable, failedBoot } = await updater.check();
+      if (next) {
+        try {
+          await message.reply(`✅ Revisión ${next} verificada. Ghost Bot se va a reiniciar para aplicarla.`);
+        } finally {
+          updater.restart();
+        }
+        return;
+      }
+      if (failedBoot) return message.reply(`La última revisión no pudo iniciar. El bot está usando la revisión ${version}.`);
+      if (unavailable) return message.reply(`No pude comprobar la actualización. Sigue activa la revisión ${version}.`);
+      return message.reply(`Ghost Bot está al día. Revisión activa: ${version}.`);
+    }
 
     await message.reply("⏳ Actualizando bot, instalando cambios y preparando reinicio...");
 

@@ -5,7 +5,7 @@ root="$PWD"
 sdk=${ANDROID_SDK_ROOT:?Set ANDROID_SDK_ROOT to the Android SDK}
 tools="$sdk/build-tools/35.0.0"
 platform="$sdk/platforms/android-35/android.jar"
-output=${1:-"$root/Ghost-Bot-0.9.6-Android-arm64.apk"}
+output=${1:-"$root/Ghost-Bot-0.9.7-Android-arm64.apk"}
 key=${GHOST_SIGNING_KEY:-"$root/build/local-signing.p12"}
 
 if [[ "${GHOST_REUSE_BUILD_INPUTS:-0}" == 1 ]]; then
@@ -37,7 +37,9 @@ with ZipFile('build/assets/bot.zip', 'w', compression=ZIP_DEFLATED, compressleve
             payload.write(file, Path('native') / file.relative_to('build/native-assets'))
 PY
 "$tools/aapt2" compile --dir android/res -o build/resources.zip
-"$tools/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml --java build     -A build/assets -A android/assets -0 zip -o build/unsigned.apk build/resources.zip
+"$tools/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml --java build \
+    --custom-package yt.picolas.ghost.androidapp \
+    -A build/assets -A android/assets -0 zip -o build/unsigned.apk build/resources.zip
 if command -v javac >/dev/null; then
     compiler=(javac -source 8 -target 8)
 else

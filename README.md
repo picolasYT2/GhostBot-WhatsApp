@@ -58,7 +58,9 @@ Las reglas, los mensajes de bienvenida y despedida, el ajuste antilink y los pun
 
 ## Actualizaciones del motor
 
-Cada vez que arrancás el bot desde el APK 0.9.4 o posterior, la app comprueba el paquete de actualización en `picolasYT2/GhostBot-WhatsApp`, rama `main`, ruta `updates/latest-android-25.json`. Verifica la firma del mantenedor y usa la revisión más nueva compatible. Sin red, usa la revisión verificada que ya tiene o el motor incluido en el APK. El estado de WhatsApp y la configuración siguen en los directorios privados de la app.
+Ghost Bot Panel 0.9.7 comprueba las actualizaciones del motor al arrancar y cada 30 minutos mientras la cuenta principal esté conectada. Verifica la firma del paquete y reinicia el motor cuando hay una revisión compatible más nueva. Desde la propia cuenta principal, `.actualizar` permite buscarla al instante y muestra la revisión activa. Sin red, el panel usa el motor disponible en el teléfono.
+
+La edición 0.9.7 tiene un identificador y una firma nuevos. Se puede instalar junto a la edición anterior y requiere vincular WhatsApp en el panel nuevo. En esta edición, el paquete firmado se publica en `updates/latest-android-097.json`; las ediciones anteriores conservan su canal de actualización.
 
 En el Panel 0.9.6, **Configurar grupo oficial** guarda una invitación de WhatsApp. Los subbots vinculados la usan al conectarse. El panel muestra cuántos se unieron y cuántos esperan aprobación.
 
@@ -68,10 +70,10 @@ Para publicar una actualización, incrementá el número de revisión y generá 
 
 ```bash
 openssl pkcs12 -in /ruta/firma.p12 -nocerts -noenc \
-  | node scripts/make-update.mjs 23
+  | node scripts/make-update.mjs 51
 ```
 
-Publicá el código y `updates/latest-android-25.json` en `main`. Los cambios a Android, al mecanismo de actualización o a las dependencias nativas se distribuyen con otro APK.
+Publicá el código y `updates/latest-android-097.json` en `main`. Los cambios al panel, al mecanismo de actualización o a las dependencias nativas se distribuyen con otro APK.
 
 ## Compilar
 

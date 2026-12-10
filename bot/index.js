@@ -193,6 +193,7 @@ function scheduleReconnect() {
 async function startBaileysBot() {
   const shared = await buildExecutionContext(await createBaileysRuntime());
   const { sock, client } = shared;
+  const updater = globalThis[Symbol.for("ghost.androidUpdate")];
 
   logStartup(shared, client.commands.size);
   publishAndroid("connecting", { commands: new Set(client.commands.values()).size });
@@ -204,10 +205,12 @@ async function startBaileysBot() {
       await handleCommand(message, currentClient, shared);
     },
     onConnect: () => {
+      updater?.setConnection(shared.flushCredentials);
       reconnectDelay = 2000;
       restoreAndroidSubbots({ client, config, MessageMedia: shared.MessageMedia, cacheDir: CACHE_DIR })
         .catch((error) => logError("No se pudieron restaurar las sesiones guardadas.", error));
     },
+    onDisconnect: () => updater?.setConnection(null),
     onReconnect: scheduleReconnect
   });
 

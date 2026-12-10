@@ -607,6 +607,7 @@ export async function bindBaileysEvents({
   handleCommand,
   onReconnect,
   onConnect,
+  onDisconnect,
   showQr = true,
   patchMainState = true,
   botLabel = config.botName || "Ghost-Bot"
@@ -657,6 +658,7 @@ export async function bindBaileysEvents({
     }
 
     if (connection === "close") {
+      onDisconnect?.();
       timerSession(sock, false);
       stopGroupPromos(sock);
       closed = true;
