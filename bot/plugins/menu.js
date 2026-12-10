@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { generateWAMessageFromContent, getDevice, isJidGroup, prepareWAMessageMedia } from "@whiskeysockets/baileys";
+import { generateWAMessageFromContent, isJidGroup, prepareWAMessageMedia } from "@whiskeysockets/baileys";
 import { JimpMime } from "jimp";
 import { readProfilePhoto } from "../utils/profilePhoto.js";
 
@@ -36,7 +36,7 @@ function groupCommands(commands) {
 function resolveCategory(raw, categories) {
   const wanted = normalize(raw);
   return [...categories.keys()].find((slug) =>
-    [slug, ...(categoryInfo[slug] || []).slice(2)].some((name) => normalize(name) === wanted));
+    [slug, categoryInfo[slug]?.[0], ...(categoryInfo[slug] || []).slice(2)].some((name) => name && normalize(name) === wanted));
 }
 
 function listCategories(categories) {
@@ -110,106 +110,146 @@ async function sendInteractiveMenu(sock, message, { title, button, groupText, sh
   return sock.relayMessage(jid, generated.message, { messageId: generated.key.id, additionalNodes });
 }
 
-// Decorative frames adapted from iamDestroy/YukiBot-MD (MIT).
-const frameTop = "╭┈ࠢ͜┅ࠦ͜͜╾݊͜─ؕ͜─ׄ͜─֬͜─֟͜─֫͜─ׄ͜─ؕ͜─݊͜┈ࠦ͜┅ࠡ͜͜┈࠭͜͜۰۰͜۰";
-const frameBottom = "╰ׅ┈ࠢ͜─ׄ͜─ׄ֟፝͜─ׄ͜─ׄ͜╴ ⋱࣭ ᩴ  ⋮֔   ᩴ ⋰╶͜─ׄ͜─ׄ֟፝͜─ׄ͜─ׄ͜┈ࠢ͜╯ׅ";
-const sectionBottom = "╰ׅ͜─֟͜─͜─ٞ͜─͜─๊͜─͜─๋͜─⃔═̶፝֟͜═̶⃔─๋͜─͜─͜─๊͜─ٞ͜─͜─֟͜┈ࠢ͜╯ׅ";
+const maxInteractiveLength = 1024;
+const maxTextLength = 3900;
+const menuFrame = "✦ ─────── ◇ 👻 ◇ ─────── ✦";
+const categoryTop = "╭─── ✧ ─────────────── ✧ ───╮";
+const categoryBottom = "╰─── ✧ ─────────────── ✧ ───╯";
 
-function menuIntroduction({ message, client, config, prefix, title, total }) {
-  const name = String(message._data?.notifyName || message.raw?.pushName || "Usuario")
-    .replace(/[\r\n*_`]/g, "").slice(0, 42);
-  const now = new Intl.DateTimeFormat("es-AR", {
-    timeZone: "America/Argentina/Buenos_Aires", dateStyle: "medium", timeStyle: "short"
-  }).format(new Date());
-  const time = Math.floor(process.uptime());
-  const uptime = `${Math.floor(time / 3600)}h ${Math.floor(time / 60) % 60}m ${time % 60}s`;
-  const device = message.raw?.key?.id ? getDevice(message.raw.key.id) : null;
-  return [
-    `> 𖧧 ¡Hola! *${name}*, soy *${config.botName || "Ghost Bot"}*. ${title ? "Comandos de *" + title + "*." : "Acá tenés la lista de comandos. *(˶ᵔ ᵕ ᵔ˶)*"}`,
-    "", frameTop,
-    `│✿ *ᴅᴇᴠᴇʟᴏᴘᴇʀ ::* ${config.ownerName || "Picolas"}`,
-    `│ꕥ *ᴛʏᴘᴇ ::* ${client.isSubbot ? "Sub Bot" : "Principal/Owner"}`,
-    "│⸙ *ᴠᴇʀsɪᴏɴ ::* 0.7.5",
-    `│⚘ *sʏsᴛᴇᴍ/ᴏᴘʀ ::* ${device || "WhatsApp"}`,
-    `│○ *ᴛɪᴍᴇ ::* ${now}`,
-    `│𓏸 *ᴜᴘᴛɪᴍᴇ ::* ${uptime} · ${total} comandos`,
-    frameBottom,
-    `> Vinculá un subbot con *${prefix}code* o *${prefix}code qr*.`,
-    "‧꒷︶꒷꒥꒷‧₊˚꒷︶꒷꒥꒷︶꒷˚₊‧꒷꒥꒷︶꒷‧"
-  ].join("\n");
+function displayName(value) {
+  return String(value).replace(/[\r\n*_`]/g, "").trim().slice(0, 42);
 }
 
-function commandList(title, description, commands, prefix) {
-  const rows = commands.flatMap(command => {
-    const names = [command.name, ...(command.aliases || [])].map(name => prefix + name);
-    return [`ꕤ *${names.join(" » ")}*`, `> ${command.description || "Comando de Ghost Bot."}`];
+function menuIntroduction({ message, client, botName, total }) {
+  const name = displayName(message._data?.notifyName || message.raw?.pushName || "") || "visitante";
+  const hour = Number(new Intl.DateTimeFormat("es-AR", {
+    timeZone: "America/Argentina/Buenos_Aires", hour: "numeric", hourCycle: "h23"
+  }).format(new Date()));
+  const greeting = hour < 6 || hour >= 20 ? "Buenas noches" : hour < 12 ? "Buen día" : "Buenas tardes";
+  const time = Math.floor(process.uptime());
+  const type = client.isSubbot ? "Subbot" : "Principal";
+  const salutation = `> ¡${greeting}, *${name}*! Soy *${botName}* 𖤐`;
+  const duration = new Intl.ListFormat("es-AR").format([
+    [Math.floor(time / 3600), "hora"], [Math.floor(time / 60) % 60, "minuto"], [time % 60, "segundo"]
+  ].map(([amount, label]) => `${amount} ${label}${amount === 1 ? "" : "s"}`));
+  return {
+    full: [
+      salutation, "", menuFrame,
+      `✧ *ʙᴏᴛ* › ${botName}`,
+      `◇ *ᴛɪᴘᴏ* › ${type}`,
+      `☾ *ᴀᴄᴛɪᴠᴏ* › ${duration}`,
+      `✦ *ᴄᴏᴍᴀɴᴅᴏs* › ${total}`,
+      menuFrame
+    ].join("\n"),
+    short: [salutation, menuFrame, `◇ ${type} · Activo ${Math.floor(time / 3600)} h ${Math.floor(time / 60) % 60} min`].join("\n")
+  };
+}
+
+function commandList(title, commands, prefix) {
+  const rows = commands.map(command => {
+    const names = [command.name, ...(command.aliases || [])].map(name => `*${prefix}${name}*`);
+    const description = String(command.description || "Comando de Ghost Bot.").replace(/\s+/g, " ");
+    const sample = command.example?.replace(/^[.!]/, prefix);
+    return [`✦ ${names.join(" · ")}`, `> ${description}`, ...(sample ? [`> ↳ ${sample}`] : [])].join("\n");
   });
-  return [`╭┈ࠢ͜─ׄ֟፝͜─ׄ͜─ׄ͜╴𐔌 *${title.toUpperCase()}* 𐦯╶͜─ׄ͜─ׄ֟፝͜─ׄ͜─ׄ͜`,
-    `> ✐ ${description}`, ...rows, sectionBottom].join("\n");
+  return [`${categoryTop}\n◇ *${title.toUpperCase()}*`, ...rows, categoryBottom].join("\n\n");
+}
+
+function textPages(blocks) {
+  const pages = [];
+  let page = "";
+  for (const block of blocks.flatMap(block => block.length > maxTextLength ? block.split("\n\n") : [block])) {
+    const next = page ? `${page}\n\n${block}` : block;
+    if (page && next.length > maxTextLength) {
+      pages.push(page);
+      page = block;
+    } else {
+      page = next;
+    }
+  }
+  if (page) pages.push(page);
+  return pages;
 }
 
 async function replyMenu({ socket, message }, menu) {
-  if (isJidGroup(message.from) && socket?.user?.id && socket.relayMessage && menu.groupText.length <= 1024) {
+  if (menu.button && isJidGroup(message.from) && socket?.user?.id && socket.relayMessage &&
+      menu.groupText.length <= maxInteractiveLength) {
     try {
       return await sendInteractiveMenu(socket, message, menu);
     } catch (error) {
       console.warn("Menú interactivo:", error.message);
     }
   }
-  return message.reply(menu.text);
+  for (const page of textPages(menu.blocks)) await message.reply(page);
 }
 
 const menu = {
   name: "menu",
   aliases: ["help", "ayuda", "comandos", "allmenu", "menú"],
   category: "main",
-  description: "Muestra todos los comandos del bot.",
+  description: "Consulta los comandos y sus categorías.",
+  example: ".menu descargas",
 
   async execute({ client, message, args, config, sock, commandPrefix }) {
     const socket = sock || client.sock;
     const prefix = commandPrefix || config.prefix || "!";
+    const botName = displayName(config.botName || "") || "Ghost Bot";
+    const command = `${prefix}menu`;
     const commands = [...new Set(client.commands.values())].sort((a, b) => a.name.localeCompare(b.name));
     const categories = groupCommands(commands);
-    const category = resolveCategory(args.join(" ").trim(), categories);
-    if (args.length && !category) {
-      return message.reply(`Categoría no encontrada. Escribí ${prefix}menu para ver todos los comandos.`);
+    const rows = listCategories(categories).map(slug => ({
+      slug,
+      title: categoryInfo[slug]?.[0] || slug,
+      description: `${categoryInfo[slug]?.[1] || "Comandos"} · ${categories.get(slug).length}`,
+      id: `${command} ${slug}`
+    }));
+    const input = args.join(" ").trim();
+    const complete = /^completo$/i.test(input);
+    const category = resolveCategory(input.replace(/^cats\s+/i, ""), categories);
+    const categoryButton = {
+      name: "single_select",
+      buttonParamsJson: JSON.stringify({ title: "Ver categorías", sections: [{ title: "Categorías", rows }] })
+    };
+    const intro = menuIntroduction({ message, client, botName, total: commands.length });
+    if (/^cats$/i.test(input)) {
+      const list = rows.map(row => `✦ *${row.title}* · ${row.id}`).join("\n");
+      const groupText = `◇ *CATEGORÍAS*\n\n${list}`;
+      return replyMenu({ socket, message }, { title: botName, blocks: [intro.full, groupText], groupText, button: categoryButton });
     }
-
+    if (input && !category && !complete) {
+      return message.reply(`No encontré esa categoría. Usá *${command} cats* para verlas.`);
+    }
     if (category) {
-      const commands = categories.get(category);
-      const [title, description] = categoryInfo[category] || [category, "Comandos"];
-      const intro = menuIntroduction({ message, client, config, prefix, title, total: commands.length });
-      const listing = commandList(title, description, commands, prefix);
+      const title = rows.find(row => row.slug === category).title;
+      const listing = commandList(title, categories.get(category), prefix);
+      const groupText = `${listing}\n\n> Volvé con *${command}*.`;
       return replyMenu({ socket, message }, {
-        title,
-        text: [intro, listing, `> Volvé con ${prefix}menu.`].join("\n\n"),
-        groupText: listing.length <= 1000 ? listing : commands.map(command => `• ${prefix}${command.name}`).join("\n"),
+        title, blocks: [groupText], groupText,
         button: {
           name: "quick_reply",
-          buttonParamsJson: JSON.stringify({ display_text: "Volver al menú", id: `${prefix}menu` })
+          buttonParamsJson: JSON.stringify({ display_text: "Volver al menú", id: command })
         }
       });
     }
 
-    const rows = listCategories(categories).map((slug) => ({
-      title: categoryInfo[slug]?.[0] || slug,
-      description: `${categoryInfo[slug]?.[1] || "Comandos"} · ${categories.get(slug).length}`,
-      id: `${prefix}menu ${slug}`
-    }));
-    const intro = menuIntroduction({ message, client, config, prefix, total: commands.length });
-    const names = commands.map(command => prefix + command.name).join(" ");
-    const listing = `*Todos los comandos*\n\n${names}`;
-    const text = `${intro}\n\n${listing}`;
-    return replyMenu({ socket, message }, {
-      title: config.botName || "Ghost Bot",
-      text,
-      showPhoto: true,
-      groupText: text.length <= 1024 ? text : listing,
-      button: {
-        name: "single_select",
-        buttonParamsJson: JSON.stringify({ title: "Ver categorías", sections: [{ title: "Categorías", rows }] })
-      }
-    });
+    const help = [
+      "◇ *GUÍA DE COMANDOS*",
+      `> *${command} cats* · Ver categorías`,
+      `> *${prefix}code* por privado · Vincular un subbot`
+    ].join("\n");
+    const blocks = [intro.full, help, ...rows.map(({ slug, title }) => commandList(title, categories.get(slug), prefix))];
+    if (complete) return replyMenu({ socket, message }, { blocks });
+
+    const smallTitle = `◇ *COMANDOS* · ${commands.length}\n> Alias y detalles en *${command} completo*.`;
+    const compact = rows.map(({ slug, title }) => {
+      const names = categories.get(slug).map(item => prefix + item.name).join(" ");
+      return `✧ *${title}*\n${names}`;
+    }).join("\n\n");
+    const compactText = `${smallTitle}\n\n${compact}`;
+    const groupText = [`${intro.short}\n\n${compactText}`, compactText,
+      `${smallTitle}\n\n${commands.map(item => prefix + item.name).join(" ")}`]
+      .find(text => text.length <= maxInteractiveLength) || compactText;
+    return replyMenu({ socket, message }, { title: botName, blocks, groupText, showPhoto: true, button: categoryButton });
   }
 };
 

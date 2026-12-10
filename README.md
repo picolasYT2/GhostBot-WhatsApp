@@ -14,7 +14,7 @@ Paquete Android `yt.picolas.ghost.androidapp`. Se instala en paralelo a Ghost Bo
 
 ## Menú y Gemini
 
-`.menu` y `.menu2` listan todos los comandos en orden alfabético. En grupos, el botón **Ver categorías** abre el detalle, con los alias y las descripciones. También podés abrirlo con `.menu game`, `.menu tools` o `.menu ai`. Los marcos del menú se adaptaron de [YukiBot-MD](https://github.com/iamDestroy/YukiBot-MD), cuyo aviso MIT se conserva en `bot/assets/YukiBot-MD-LICENSE.txt`.
+`.menu` y `.menu2` muestran los comandos de Ghost Bot agrupados por categoría. En grupos, el menú compacto incluye el botón **Ver categorías**. `.menu cats` muestra el índice y `.menu cats descargas` abre una categoría. En privado, o con `.menu completo`, la guía incluye alias, descripciones y ejemplos disponibles.
 
 ### Consultas de IA
 
