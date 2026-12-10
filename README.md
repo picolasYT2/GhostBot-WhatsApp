@@ -1,6 +1,6 @@
 # Ghost Bot Android 0.9.1 por Picolas
 
-Integración de Ghost-BOT-BETA, revisión 5b5cdaa, con Baileys 7.1.1. APK para Android ARM64. En los grupos, .menu y .menu2 muestran el botón de categorías en el mismo mensaje y usan la foto del perfil o un logo local. En privado envían el menú en texto. El comando .as crea stickers con audio.
+Integración de Ghost-BOT-BETA, revisión 5b5cdaa, con Baileys 7.1.1. APK para Android ARM64. `.menu` muestra el catálogo de comandos en grupos y privados. `.menu cats` abre el selector de categorías. El comando `.as` crea stickers con audio.
 
 ## Panel Android
 
@@ -14,7 +14,7 @@ Paquete Android `yt.picolas.ghost.androidapp`. Se instala en paralelo a Ghost Bo
 
 ## Menú y Gemini
 
-`.menu` y `.menu2` muestran los comandos de Ghost Bot agrupados por categoría. En grupos, el menú compacto incluye el botón **Ver categorías**. `.menu cats` muestra el índice y `.menu cats descargas` abre una categoría. En privado, o con `.menu completo`, la guía incluye alias, descripciones y ejemplos disponibles.
+`.menu` y `.menu2` muestran el catálogo de Ghost Bot con banner, marcos, alias, descripciones y ejemplos disponibles. `.menu cats` muestra el índice y el botón **Ver categorías** en grupos. `.menu descargas` abre esa categoría. Los adornos se adaptaron de [YukiBot-MD](https://github.com/iamDestroy/YukiBot-MD), cuya licencia MIT se conserva en `bot/assets/YukiBot-MD-LICENSE.txt`.
 
 ### Consultas de IA
 
