@@ -9,7 +9,6 @@ import { patchSubbotState } from "./appState.js";
 import { logInfo, logWarn } from "./logger.js";
 import { getCommandPrefix } from "./commandPrefix.js";
 import { botIds } from "./groupFeatures.js";
-import audioSticker from "../plugins/audiosticker.js";
 import { PairingRateLimitError } from "./confirmedPairing.js";
 
 const subbotStore = global.subbotStore || (global.subbotStore = new Map());
@@ -100,13 +99,14 @@ function buildCommandContext({
   MessageMedia,
   fs,
   path,
-  cacheDir
+  cacheDir,
+  runtime
 }) {
   subClient.commands = mainClient?.commands || new Map();
 
   return async function handleCommand(message) {
     try {
-      if (await audioSticker.onMedia(message, subClient.sock)) return;
+      if (await subClient.commands.get("audiosticker")?.onMedia?.(message, subClient.sock)) return;
       if (!message?.body) return;
       const commandPrefix = getCommandPrefix(message.body, config.prefix);
       if (!commandPrefix) return;
@@ -134,6 +134,8 @@ function buildCommandContext({
         fs,
         path,
         cacheDir,
+        runtime,
+        authPath: subClient.authPath,
         reply: (content, options) => message.reply(content, undefined, options)
       });
     } catch (error) {
@@ -301,7 +303,8 @@ async function bootSubbotRuntime({
     MessageMedia: CompatMessageMedia || MessageMedia,
     fs,
     path,
-    cacheDir
+    cacheDir,
+    runtime: runtime.runtime
   });
 
   await bindBaileysEvents({
@@ -543,7 +546,7 @@ export async function startSubbot({
   try {
     if (pairingMode === "qr") {
       const qr = await runtime.getSubbotQr();
-      if (entry.sock !== runtime.sock || entry.status === "disconnected") {
+      if (entry.sock !== runtime.sock || entry.status === "disconnected" || entry.shuttingDown) {
         throw new Error("WhatsApp cerró la conexión antes de mostrar el QR.");
       }
       touchEntry(entry, { status: "pairing_qr_ready", error: "", qr, pairingExpiresAt: Date.now() + pairingReuseWindow });

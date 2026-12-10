@@ -685,6 +685,7 @@ export async function bindBaileysEvents({
   });
 
   const pendingChats = new Map();
+  const receivedMessages = new Set();
 
   async function processMessage(message) {
     if (await enforceGroupMute(sock, message).catch(error => {
@@ -721,9 +722,16 @@ export async function bindBaileysEvents({
       if (!rawMessage.message || !rawMessage.key?.remoteJid) continue;
       if (rawMessage.key.remoteJid === "status@broadcast") continue;
 
-      messageStore.set(`${rawMessage.key.remoteJid}:${rawMessage.key.id}`, rawMessage);
+      const { remoteJid, id, participant, fromMe } = rawMessage.key;
+      messageStore.set(`${remoteJid}:${id}`, rawMessage);
       if (messageStore.size > 600) messageStore.delete(messageStore.keys().next().value);
       if (type !== "notify") continue;
+      if (id) {
+        const identity = JSON.stringify([remoteJid, id, participant || "", Boolean(fromMe)]);
+        if (receivedMessages.has(identity)) continue;
+        receivedMessages.add(identity);
+        if (receivedMessages.size > 1000) receivedMessages.delete(receivedMessages.values().next().value);
+      }
       const receivedAt = performance.now();
       trackMessage();
       const chat = getMessageDestination(sock, rawMessage);

@@ -43,11 +43,16 @@ async function resolvePublicPage(link) {
   }
   const html = await readHttpText(response, 2 * 1024 * 1024);
   const native = /"(?:browser_native_hd_url|browser_native_sd_url|playable_url_quality_hd|playable_url)"\s*:\s*("(?:\\.|[^"\\])*")/g;
-  const openGraph = /<meta\s+property=["']og:video(?::secure_url|:url)?["']\s+content=["']([^"']+)["']/gi;
   const candidates = [...html.matchAll(native)].flatMap(([, literal]) => {
     try { return [JSON.parse(literal)]; } catch { return []; }
   });
-  candidates.push(...Array.from(html.matchAll(openGraph), match => match[1]));
+  for (const [tag] of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const property = /\s(?:property|name)\s*=\s*(['"])og:video(?::secure_url|:url)?\1/i;
+    const content = /\scontent\s*=\s*(['"])([^]*?)\1/i;
+    if (!property.test(tag)) continue;
+    const match = content.exec(tag);
+    if (match) candidates.push(match[2]);
+  }
   return [...new Set(candidates)].filter(value => typeof value === "string")
     .map(value => publicUrl(value.replaceAll("&amp;", "&"), cdnHost)).filter(Boolean).slice(0, 4);
 }

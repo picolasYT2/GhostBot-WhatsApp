@@ -20,7 +20,6 @@ import {
   logWarn
 } from "./utils/logger.js";
 import { startWebServer } from "./utils/webServer.js";
-import audioSticker from "./plugins/audiosticker.js";
 import { getCommandPrefix } from "./utils/commandPrefix.js";
 import { startAndroidDashboard } from "./utils/androidDashboard.js";
 import { restoreAndroidSubbots } from "./utils/subbotManager.js";
@@ -97,7 +96,7 @@ async function buildExecutionContext(base) {
 
 async function handleCommand(message, client, shared) {
   try {
-    if (await audioSticker.onMedia(message, shared.sock)) return;
+    if (await client.commands.get("audiosticker")?.onMedia?.(message, shared.sock)) return;
     if (!message?.body) return;
 
     const commandPrefix = getCommandPrefix(message.body, config.prefix);
@@ -134,8 +133,10 @@ async function handleCommand(message, client, shared) {
       runtime: shared.runtime,
       authPath: shared.authPath,
       reloadCommands: async () => {
-        client.commands = await loadPlugins();
-        return client.commands.size;
+        const commands = await loadPlugins();
+        client.commands.clear();
+        for (const [name, command] of commands) client.commands.set(name, command);
+        return new Set(commands.values()).size;
       },
       reply: (content, options) => message.reply(content, undefined, options)
     });
