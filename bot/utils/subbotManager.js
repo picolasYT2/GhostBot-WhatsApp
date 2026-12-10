@@ -3,6 +3,7 @@ import { trackCommand } from "./androidStats.js";
 import fs from "node:fs";
 import path from "node:path";
 import { Boom } from "@hapi/boom";
+import { DisconnectReason } from "@whiskeysockets/baileys";
 import { bindBaileysEvents, createBaileysSessionRuntime } from "./baileysCompat.js";
 import { patchSubbotState } from "./appState.js";
 import { logInfo, logWarn } from "./logger.js";
@@ -188,6 +189,21 @@ function attachSubbotLifecycle({ sock, runtime, entry, mainClient, ownerChat, no
 
       const reasonText = normalizeDisconnectReason(lastDisconnect);
 
+      if (Number(reasonText) === DisconnectReason.loggedOut) {
+        const error = "WhatsApp rechazó o cerró la sesión del subbot (401). Volvé a vincularlo.";
+        try {
+          await runtime.invalidateSubbotCredentials();
+        } catch (cause) {
+          logWarn(`No se pudo guardar el cierre de sesión del subbot: ${cause.message}`);
+        }
+        if (entry.sock !== sock || entry.shuttingDown || subbotStore.get(entry.phone) !== entry) return;
+        touchEntry(entry, { client: null, sock: null, status: "disconnected", pairingCode: "", error });
+        if (notifyOwner) {
+          await notify(mainClient, ownerChat, `${error}\nPedí un vínculo nuevo con .code +${entry.phone} o .qr +${entry.phone}.`);
+        }
+        return;
+      }
+
       if (entry.reconnectTimer || entry.restartPromise) return;
       if (!sock.authState.creds.account && entry.status !== "registered") {
         const codeWasIssued = ["pairing_code_ready", "pairing_qr_ready"].includes(entry.status);
@@ -302,6 +318,7 @@ async function bootSubbotRuntime({
       entry.reconnectTimer = setTimeout(async () => {
         entry.reconnectTimer = null;
         try {
+          await runtime.flushCredentials();
           if (!entry.shuttingDown && entry.sock === sock) await onReconnectRuntime?.();
         } catch (error) {
           touchEntry(entry, { status: "error", error: String(error.message || error) });
@@ -394,7 +411,7 @@ export async function stopSubbot(phone, { authRoot } = {}) {
   }
 
   const entry = subbotStore.get(normalized);
-  if (!entry?.client && !authRoot) {
+  if (!entry?.authPath && !authRoot) {
     throw new Error("No encontre un subbot activo con ese numero.");
   }
 
@@ -556,7 +573,7 @@ export async function restoreAndroidSubbots({ client, config, MessageMedia, cach
     if (!fs.existsSync(file)) continue;
     try {
       const credentials = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (!credentials.registered) continue;
+      if (!credentials.registered || credentials.ghostSubbotRevoked) continue;
       await startSubbot({ phone, mainClient: client, config, MessageMedia, fs, path, cacheDir, notifyOwner: false });
     } catch (error) {
       const entry = createEntry(phone);

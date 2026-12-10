@@ -498,7 +498,13 @@ export async function createBaileysSessionRuntime({
   ensureDir(sessionDir);
 
   let { state, saveCreds } = await useMultiFileAuthState(sessionDir);
-  if (isSubbot && !state.creds.registered && !state.creds.account &&
+  if (isSubbot && state.creds.ghostSubbotRevoked) {
+    // Keep rejected credentials separate from the new companion's keys.
+    const archive = fs.mkdtempSync(path.join(authRoot, ".revoked-subbot-"));
+    fs.renameSync(sessionDir, path.join(archive, "session"));
+    ensureDir(sessionDir);
+    ({ state, saveCreds } = await useMultiFileAuthState(sessionDir));
+  } else if (isSubbot && !state.creds.registered && !state.creds.account &&
       (pairingMode === "code" || state.creds.pairingCode) &&
       fs.existsSync(path.join(sessionDir, "creds.json"))) {
     // Request the push as a new companion when retrying an unfinished link.
@@ -508,9 +514,11 @@ export async function createBaileysSessionRuntime({
   }
   const { version, isLatest } = await preferredBaileysVersion();
 
-  const browser = isSubbot
-    ? (pairingMode === "code" && !state.creds.registered ? Browsers.macOS("Chrome") : Browsers.windows("Chrome"))
-    : Browsers.ubuntu(botName);
+  if (isSubbot && !state.creds.ghostSubbotBrowser) {
+    state.creds.ghostSubbotBrowser = pairingMode === "code" && !state.creds.registered ? "macOS" : "windows";
+  }
+  const browser = !isSubbot ? Browsers.ubuntu(botName)
+    : state.creds.ghostSubbotBrowser === "macOS" ? Browsers.macOS("Chrome") : Browsers.windows("Chrome");
   const sock = makeWASocket({
     auth: {
       creds: state.creds,
@@ -542,8 +550,14 @@ export async function createBaileysSessionRuntime({
   client.isSubbot = isSubbot;
 
   let qrRejected = false;
-  sock.ev.on("creds.update", async update => {
-    if (qrRejected) return;
+  let pendingCredentials = Promise.resolve();
+  function persistCredentials() {
+    pendingCredentials = pendingCredentials.catch(() => {}).then(() => saveCreds());
+    void pendingCredentials.catch(error => logWarn(`Credenciales: ${error.message}`));
+    return pendingCredentials;
+  }
+  sock.ev.on("creds.update", update => {
+    if (qrRejected || state.creds.ghostSubbotRevoked) return;
     if (expectedQrPhone && update.account) {
       const linked = jidNormalizedUser(update.me?.id);
       if (linked !== `${expectedQrPhone}@s.whatsapp.net`) {
@@ -558,7 +572,7 @@ export async function createBaileysSessionRuntime({
       update.registered = true;
       state.creds.registered = true;
     }
-    await saveCreds();
+    persistCredentials();
   });
 
   return {
@@ -568,6 +582,12 @@ export async function createBaileysSessionRuntime({
     authPath: sessionDir,
     MessageMedia: CompatMessageMedia,
     isRegistered: state.creds.registered,
+    flushCredentials: () => pendingCredentials,
+    async invalidateSubbotCredentials() {
+      state.creds.ghostSubbotRevoked = true;
+      state.creds.registered = false;
+      await persistCredentials();
+    },
     async requestSubbotPairingCode(phone) {
       await pairingReady;
       return requestConfirmedPairingCode(sock, phone, browser);
