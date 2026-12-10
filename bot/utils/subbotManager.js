@@ -10,8 +10,10 @@ import { logInfo, logWarn } from "./logger.js";
 import { getCommandPrefix } from "./commandPrefix.js";
 import { botIds } from "./groupFeatures.js";
 import audioSticker from "../plugins/audiosticker.js";
+import { PairingRateLimitError } from "./confirmedPairing.js";
 
 const subbotStore = global.subbotStore || (global.subbotStore = new Map());
+const pairingReuseWindow = 45_000;
 
 function cleanPhone(text = "") {
   return text.replace(/\D/g, "");
@@ -461,7 +463,24 @@ export async function startSubbot({
   }
 
   if (existing && ["starting", "reconnecting", "stopping"].includes(existing.status)) {
-    throw new Error("Ese numero ya tiene un subbot iniciandose. Espera unos segundos y proba de nuevo.");
+    throw new Error("Ya hay una solicitud de vínculo en curso para ese número. Esperá su respuesta.");
+  }
+
+  if (existing?.sock && existing.pairingExpiresAt > Date.now() &&
+      (existing.status === "pairing_code_ready" || existing.status === "pairing_qr_ready")) {
+    if (existing.ownerChat !== ownerChat) {
+      throw new Error("Ese número ya tiene un vínculo en curso.");
+    }
+    if (pairingMode === "qr" && existing.status === "pairing_qr_ready" && existing.qr) {
+      return { phone: normalizedPhone, qr: existing.qr, alreadyLinked: false };
+    }
+    if (pairingMode === "code" && existing.status === "pairing_code_ready" && existing.pairingCode) {
+      return { phone: normalizedPhone, pairingCode: existing.pairingCode, alreadyLinked: false };
+    }
+  }
+
+  if (pairingMode === "code" && existing?.codeRetryAt > Date.now()) {
+    throw new PairingRateLimitError(existing.codeRetryAt);
   }
 
   const entry = createEntry(normalizedPhone);
@@ -473,6 +492,8 @@ export async function startSubbot({
     sock: null,
     status: "starting",
     pairingCode: "",
+    qr: "",
+    pairingExpiresAt: 0,
     error: "",
     ownerChat,
     shuttingDown: false
@@ -525,7 +546,7 @@ export async function startSubbot({
       if (entry.sock !== runtime.sock || entry.status === "disconnected") {
         throw new Error("WhatsApp cerró la conexión antes de mostrar el QR.");
       }
-      touchEntry(entry, { status: "pairing_qr_ready", error: "" });
+      touchEntry(entry, { status: "pairing_qr_ready", error: "", qr, pairingExpiresAt: Date.now() + pairingReuseWindow });
       return { phone: normalizedPhone, qr, alreadyLinked: false };
     }
 
@@ -534,6 +555,7 @@ export async function startSubbot({
       entry,
       normalizedPhone
     });
+    entry.pairingExpiresAt = Date.now() + pairingReuseWindow;
 
     return {
       phone: normalizedPhone,
@@ -543,13 +565,14 @@ export async function startSubbot({
     };
   } catch (error) {
     const message = String(error?.message || "No se pudo generar el codigo.");
+    if (error instanceof PairingRateLimitError) entry.codeRetryAt = error.retryAt;
     if (subbotStore.get(normalizedPhone) === entry && entry.sock === runtime.sock && !entry.shuttingDown &&
         entry.status !== "registered" && entry.status !== "ready") {
       touchEntry(entry, { client: null, sock: null, status: "error", error: message });
       await closeClient(runtime.client);
     }
 
-    throw new Error(message);
+    throw error;
   }
 }
 

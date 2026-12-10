@@ -2,6 +2,7 @@ import QRCode from "qrcode";
 import { isJidGroup } from "@whiskeysockets/baileys";
 import { senderIds } from "../utils/chatFeatures.js";
 import { startSubbot, stopSubbot } from "../utils/subbotManager.js";
+import { PairingRateLimitError } from "../utils/confirmedPairing.js";
 import { isPrivatePairingChat, normalizePairingPhone, senderPairingPhone } from "../utils/pairingPhone.js";
 
 export default {
@@ -92,6 +93,9 @@ export default {
         }
       }
     } catch (error) {
+      if (error instanceof PairingRateLimitError) {
+        return message.reply(qr ? error.message : `${error.message}\nSi tenés otra pantalla, podés pedir un QR con ${prefix}qr.`);
+      }
       console.error("Error en code.js:", error);
       return message.reply(`No pude completar el vínculo. ${error.message}` +
         (qr || stop ? "" : `\nTambién podés usar ${prefix}qr seguido del número.`));

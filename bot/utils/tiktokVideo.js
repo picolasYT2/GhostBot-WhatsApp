@@ -6,6 +6,10 @@ const headers = { 'User-Agent': 'Mozilla/5.0' };
 const tiktokHosts = new Set(['tiktok.com', 'www.tiktok.com', 'm.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com']);
 const mediaHosts = ['tikwm.com', 'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokv.com', 'muscdn.com'];
 const videoPath = /^\/@[\w.-]+\/video\/\d+\/?$/;
+const providerInterval = 1100;
+let providerQueue = Promise.resolve();
+let nextProviderRequest = 0;
+const pendingSearches = new Map();
 
 function secureUrl(url) {
   return url.protocol === 'https:' && !url.port && !url.username && !url.password;
@@ -28,10 +32,48 @@ async function searchResponse(request, signal, accept, limit) {
   return readHttpText(response, limit);
 }
 
-async function searchTikWM(query, signal) {
+function retryAfter(value) {
+  if (!value) return providerInterval;
+  const seconds = Number(value);
+  const milliseconds = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
+  return Number.isFinite(milliseconds) ? Math.max(providerInterval, milliseconds) : providerInterval;
+}
+
+async function requestTikWM(request) {
+  // Search and URL resolution share the provider's request interval.
+  const task = providerQueue.then(async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const wait = nextProviderRequest - Date.now();
+      if (wait > 10_000) break;
+      if (wait > 0) await delay(wait);
+      nextProviderRequest = Date.now() + providerInterval;
+      const response = await fetch(request, {
+        headers: { ...headers, Accept: 'application/json' }, cache: 'no-store',
+        redirect: 'error', signal: AbortSignal.timeout(15_000)
+      });
+      if (response.status === 429) {
+        nextProviderRequest = Date.now() + retryAfter(response.headers.get('retry-after'));
+        await response.body?.cancel().catch(() => {});
+        continue;
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error(`TikWM respondió con HTTP ${response.status}.`);
+      }
+      const result = JSON.parse(await readHttpText(response, 512 * 1024));
+      if (!/api limit|too many requests/i.test(result.msg || '')) return result;
+      nextProviderRequest = Date.now() + providerInterval * (attempt + 1);
+    }
+    throw new Error('TikWM está recibiendo demasiadas solicitudes.');
+  });
+  providerQueue = task.catch(() => {});
+  return task;
+}
+
+async function searchTikWM(query) {
   const request = new URL('feed/search/', provider);
   request.search = new URLSearchParams({ keywords: query, count: '8', cursor: '0' });
-  const result = JSON.parse(await searchResponse(request, signal, 'application/json', 512 * 1024));
+  const result = await requestTikWM(request);
   if (result.code !== 0 || !Array.isArray(result.data?.videos)) {
     throw new Error('TikWM no devolvió una lista de videos');
   }
@@ -48,10 +90,10 @@ async function searchTikWM(query, signal) {
   return [...matches.values()];
 }
 
-async function searchBrave(query, signal) {
+async function searchBrave(query) {
   const request = new URL('https://search.brave.com/search');
   request.search = new URLSearchParams({ q: `site:tiktok.com ${query}`, source: 'web' });
-  const html = await searchResponse(request, signal, 'text/html', 1024 * 1024);
+  const html = await searchResponse(request, AbortSignal.timeout(14_000), 'text/html', 1024 * 1024);
   const matches = new Map();
   for (const [, href] of html.matchAll(/<a\b[^>]*\bhref=["'](https:\/\/[^"'<>]+)["']/gi)) {
     const candidate = parseTikTokLink(href.replaceAll('&amp;', '&'));
@@ -64,11 +106,11 @@ async function searchBrave(query, signal) {
   return [...matches.values()];
 }
 
-export async function searchTikTokVideos(query) {
+async function searchVideos(query) {
   let emptyResult = false;
   for (const search of [searchTikWM, searchBrave]) {
     try {
-      const matches = await search(query, AbortSignal.timeout(14_000));
+      const matches = await search(query);
       if (matches.length) return matches;
       emptyResult = true;
     } catch (error) {
@@ -78,6 +120,14 @@ export async function searchTikTokVideos(query) {
   throw new Error(emptyResult
     ? 'No encontré videos de TikTok con esa búsqueda. Probá con otras palabras.'
     : 'Los buscadores de TikTok no están disponibles por ahora. Podés mandar un enlace directo.');
+}
+
+export function searchTikTokVideos(query) {
+  const key = query.toLowerCase();
+  if (!pendingSearches.has(key)) {
+    pendingSearches.set(key, searchVideos(query).finally(() => pendingSearches.delete(key)));
+  }
+  return pendingSearches.get(key);
 }
 
 function mediaUrl(input, base) {
@@ -100,22 +150,10 @@ function parseVideo(data) {
 export async function resolveTikTokVideo(link) {
   const request = new URL(provider);
   request.searchParams.set('url', link.href);
-  let data;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await fetch(request, {
-      headers, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000)
-    });
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      throw new Error('El proveedor de TikTok no respondió. Probá de nuevo en un rato.');
-    }
-    const result = JSON.parse(await readHttpText(response, 512 * 1024));
-    data = result.data;
-    if (!/api limit/i.test(result.msg || '')) break;
-    if (attempt === 1) throw new Error('El proveedor de TikTok limitó las descargas. Probá en un rato.');
-    await delay(1200);
-  }
-  const video = parseVideo(data);
+  const result = await requestTikWM(request).catch(() => {
+    throw new Error('El proveedor de TikTok no pudo preparar la descarga. Probá de nuevo en un rato.');
+  });
+  const video = parseVideo(result.data);
   if (!video.urls.length) throw new Error('No pude obtener un video de ese enlace. Probá con un video público de TikTok.');
   return video;
 }
