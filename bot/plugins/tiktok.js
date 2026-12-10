@@ -1,34 +1,43 @@
-import { parseTikTokLink, resolveTikTokVideo } from '../utils/tiktokVideo.js';
+import { withSocialDownload } from "../utils/socialDownloadProgress.js";
+import { downloadTikTokVideo, parseTikTokLink, resolveTikTokVideo, searchTikTokVideos } from "../utils/tiktokVideo.js";
 
 export default {
   name: "tiktok",
   aliases: ["tt", "ttdl"],
   category: "download",
-  description: "Descarga videos de TikTok.",
+  description: "Busca y descarga videos de TikTok por texto o enlace.",
+  example: ".tiktok música para despedida de promoción 26",
 
-  async execute({ message, args, config, MessageMedia }) {
-    try {
-      const prefix = config.prefix || "!"
-      const url = parseTikTokLink(args[0])
-
-      if (!url) {
-        return await message.reply(`🎵 Usá:\n${prefix}tiktok link_de_tiktok`)
-      }
-
-      await message.reply("⏳ Descargando TikTok...")
-
-      const video = await resolveTikTokVideo(url)
-
-      const media = await MessageMedia.fromUrl(video.urls[0].href, {
-        unsafeMime: true
-      })
-
-      await message.reply(media, undefined, {
-        caption: `🎵 *TikTok*\n\n${video.title}`
-      })
-    } catch (e) {
-      console.error("❌ Error en tiktok.js:", e)
-      await message.reply(`❌ Error descargando TikTok.\n\n${e.message}`)
+  async execute({ message, args, config, commandPrefix, MessageMedia, sock, client }) {
+    const prefix = commandPrefix || config?.prefix || ".";
+    const input = args.join(" ").trim();
+    const direct = parseTikTokLink(input);
+    if (!input || input.length > 500 || (!direct && (/^https?:\/\//i.test(input) || input.length > 150))) {
+      return message.reply(`🎵 Usá *${prefix}tiktok <enlace>* o *${prefix}tiktok <búsqueda>*.`);
     }
+
+    return withSocialDownload({ sock: sock || client?.sock, message },
+      direct ? "Buscando el video de TikTok" : "Buscando en TikTok", async stage => {
+        const links = direct ? [direct] : await searchTikTokVideos(input);
+        let result;
+        let lastError;
+        for (const link of links) {
+          try {
+            const video = await resolveTikTokVideo(link);
+            stage("Descargando TikTok");
+            const bytes = await downloadTikTokVideo(video, 30 * 1024 * 1024);
+            result = { video, bytes, link };
+            break;
+          } catch (error) {
+            lastError = error;
+          }
+        }
+        if (!result) throw direct ? lastError : new Error("Encontré videos, pero no pude descargar ninguno. Probá con un enlace directo.");
+        stage("Enviando el video");
+        const { video, bytes, link } = result;
+        const title = String(video.title || "Video de TikTok").replace(/\s+/g, " ").slice(0, 220).trim();
+        const file = new MessageMedia("video/mp4", bytes.toString("base64"), "tiktok.mp4");
+        await message.reply(file, undefined, { caption: `🎵 *TikTok*\n${title}\n${link.href}` });
+      });
   }
-}
+};

@@ -1,4 +1,5 @@
 import { readHttpText } from './readHttpText.js';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const provider = new URL('https://www.tikwm.com/api/');
 const headers = { 'User-Agent': 'Mozilla/5.0' };
@@ -17,6 +18,33 @@ export function parseTikTokLink(input) {
   return null;
 }
 
+export async function searchTikTokVideos(query) {
+  const request = new URL('https://html.duckduckgo.com/html/');
+  request.searchParams.set('q', `site:tiktok.com ${query}`);
+  const response = await fetch(request, {
+    headers, redirect: 'error', signal: AbortSignal.timeout(15_000)
+  });
+  if (!response.ok || response.status === 202) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('La búsqueda de TikTok no respondió. Probá en un rato o mandá un enlace directo.');
+  }
+  const html = await readHttpText(response, 512 * 1024);
+  const links = new Set();
+  for (const [, href] of html.matchAll(/<a\b[^>]*\bclass="result__a"[^>]*\bhref="([^"]+)"/gi)) {
+    const target = href.replaceAll('&amp;', '&');
+    if (!URL.canParse(target, request)) continue;
+    const result = new URL(target, request);
+    const destination = result.hostname === 'duckduckgo.com' && result.pathname === '/l/'
+      ? result.searchParams.get('uddg') : result.href;
+    const link = parseTikTokLink(destination);
+    if (!link || !/^\/@[\w.-]+\/video\/\d+\/?$/.test(link.pathname)) continue;
+    links.add(`https://www.tiktok.com${link.pathname.replace(/\/$/, '')}`);
+    if (links.size >= 3) break;
+  }
+  if (!links.size) throw new Error('No encontré videos de TikTok con esa búsqueda. Probá con otras palabras.');
+  return [...links].map(link => new URL(link));
+}
+
 function mediaUrl(input, base) {
   const url = new URL(input, base);
   if (!secureUrl(url) || !mediaHosts.some(host => url.hostname === host || url.hostname.endsWith('.'+host))) {
@@ -28,14 +56,21 @@ function mediaUrl(input, base) {
 export async function resolveTikTokVideo(link) {
   const request = new URL(provider);
   request.searchParams.set('url', link.href);
-  const response = await fetch(request, {
-    headers, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000)
-  });
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error('El proveedor de TikTok no respondió. Probá de nuevo en un rato.');
+  let data;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await fetch(request, {
+      headers, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000)
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error('El proveedor de TikTok no respondió. Probá de nuevo en un rato.');
+    }
+    const result = JSON.parse(await readHttpText(response, 512 * 1024));
+    data = result.data;
+    if (!/api limit/i.test(result.msg || '')) break;
+    if (attempt === 1) throw new Error('El proveedor de TikTok limitó las descargas. Probá en un rato.');
+    await delay(1200);
   }
-  const { data } = JSON.parse(await readHttpText(response, 512 * 1024));
   const candidates = [data?.play, data?.wmplay, data?.hdplay];
   const urls = [...new Set(candidates.filter(Boolean))].flatMap(candidate => {
     try { return [mediaUrl(candidate, provider)]; }
