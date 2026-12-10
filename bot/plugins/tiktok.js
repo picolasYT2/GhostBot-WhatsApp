@@ -1,6 +1,8 @@
 import { withSocialDownload } from "../utils/socialDownloadProgress.js";
 import { downloadTikTokVideo, parseTikTokLink, resolveTikTokVideo, searchTikTokVideos } from "../utils/tiktokVideo.js";
 
+const videoLimit = 30 * 1024 * 1024;
+
 export default {
   name: "tiktok",
   aliases: ["tt", "ttdl"],
@@ -18,14 +20,18 @@ export default {
 
     return withSocialDownload({ sock: sock || client?.sock, message },
       direct ? "Buscando el video de TikTok" : "Buscando en TikTok", async stage => {
-        const links = direct ? [direct] : await searchTikTokVideos(input);
+        const matches = direct ? [{ link: direct, video: null }] : await searchTikTokVideos(input);
         let result;
         let lastError;
-        for (const link of links) {
+        for (const { link, video: match } of matches) {
           try {
-            const video = await resolveTikTokVideo(link);
             stage("Descargando TikTok");
-            const bytes = await downloadTikTokVideo(video, 30 * 1024 * 1024);
+            let video = match;
+            let bytes = video && await downloadTikTokVideo(video, videoLimit).catch(() => null);
+            if (!bytes) {
+              video = await resolveTikTokVideo(link);
+              bytes = await downloadTikTokVideo(video, videoLimit);
+            }
             result = { video, bytes, link };
             break;
           } catch (error) {

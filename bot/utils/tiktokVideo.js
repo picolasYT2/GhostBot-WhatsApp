@@ -5,6 +5,7 @@ const provider = new URL('https://www.tikwm.com/api/');
 const headers = { 'User-Agent': 'Mozilla/5.0' };
 const tiktokHosts = new Set(['tiktok.com', 'www.tiktok.com', 'm.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com']);
 const mediaHosts = ['tikwm.com', 'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokv.com', 'muscdn.com'];
+const videoPath = /^\/@[\w.-]+\/video\/\d+\/?$/;
 
 function secureUrl(url) {
   return url.protocol === 'https:' && !url.port && !url.username && !url.password;
@@ -18,31 +19,65 @@ export function parseTikTokLink(input) {
   return null;
 }
 
-export async function searchTikTokVideos(query) {
-  const request = new URL('https://html.duckduckgo.com/html/');
-  request.searchParams.set('q', `site:tiktok.com ${query}`);
-  const response = await fetch(request, {
-    headers, redirect: 'error', signal: AbortSignal.timeout(15_000)
-  });
-  if (!response.ok || response.status === 202) {
+async function searchResponse(request, signal, accept, limit) {
+  const response = await fetch(request, { headers: { ...headers, Accept: accept }, redirect: 'error', signal });
+  if (response.status !== 200) {
     await response.body?.cancel().catch(() => {});
-    throw new Error('La búsqueda de TikTok no respondió. Probá en un rato o mandá un enlace directo.');
+    throw new Error(`Buscador HTTP ${response.status}`);
   }
-  const html = await readHttpText(response, 512 * 1024);
-  const links = new Set();
-  for (const [, href] of html.matchAll(/<a\b[^>]*\bclass="result__a"[^>]*\bhref="([^"]+)"/gi)) {
-    const target = href.replaceAll('&amp;', '&');
-    if (!URL.canParse(target, request)) continue;
-    const result = new URL(target, request);
-    const destination = result.hostname === 'duckduckgo.com' && result.pathname === '/l/'
-      ? result.searchParams.get('uddg') : result.href;
-    const link = parseTikTokLink(destination);
-    if (!link || !/^\/@[\w.-]+\/video\/\d+\/?$/.test(link.pathname)) continue;
-    links.add(`https://www.tiktok.com${link.pathname.replace(/\/$/, '')}`);
-    if (links.size >= 3) break;
+  return readHttpText(response, limit);
+}
+
+async function searchTikWM(query, signal) {
+  const request = new URL('feed/search/', provider);
+  request.search = new URLSearchParams({ keywords: query, count: '8', cursor: '0' });
+  const result = JSON.parse(await searchResponse(request, signal, 'application/json', 512 * 1024));
+  if (result.code !== 0 || !Array.isArray(result.data?.videos)) {
+    throw new Error('TikWM no devolvió una lista de videos');
   }
-  if (!links.size) throw new Error('No encontré videos de TikTok con esa búsqueda. Probá con otras palabras.');
-  return [...links].map(link => new URL(link));
+  const matches = new Map();
+  for (const item of result.data.videos) {
+    const author = item?.author?.unique_id;
+    const id = item?.video_id;
+    if (!/^[\w.-]+$/.test(author || '') || !/^\d+$/.test(id || '') || matches.has(id)) continue;
+    const link = new URL(`https://www.tiktok.com/@${author}/video/${id}`);
+    const video = parseVideo(item);
+    matches.set(id, { link, video: video.urls.length ? video : null });
+    if (matches.size === 3) break;
+  }
+  return [...matches.values()];
+}
+
+async function searchBrave(query, signal) {
+  const request = new URL('https://search.brave.com/search');
+  request.search = new URLSearchParams({ q: `site:tiktok.com ${query}`, source: 'web' });
+  const html = await searchResponse(request, signal, 'text/html', 1024 * 1024);
+  const matches = new Map();
+  for (const [, href] of html.matchAll(/<a\b[^>]*\bhref=["'](https:\/\/[^"'<>]+)["']/gi)) {
+    const candidate = parseTikTokLink(href.replaceAll('&amp;', '&'));
+    if (!candidate || !videoPath.test(candidate.pathname)) continue;
+    const pathname = candidate.pathname.replace(/\/$/, '');
+    const id = pathname.split('/').at(-1);
+    matches.set(id, { link: new URL(`https://www.tiktok.com${pathname}`), video: null });
+    if (matches.size === 3) break;
+  }
+  return [...matches.values()];
+}
+
+export async function searchTikTokVideos(query) {
+  let emptyResult = false;
+  for (const search of [searchTikWM, searchBrave]) {
+    try {
+      const matches = await search(query, AbortSignal.timeout(14_000));
+      if (matches.length) return matches;
+      emptyResult = true;
+    } catch (error) {
+      console.warn('Búsqueda de TikTok:', error.message);
+    }
+  }
+  throw new Error(emptyResult
+    ? 'No encontré videos de TikTok con esa búsqueda. Probá con otras palabras.'
+    : 'Los buscadores de TikTok no están disponibles por ahora. Podés mandar un enlace directo.');
 }
 
 function mediaUrl(input, base) {
@@ -51,6 +86,15 @@ function mediaUrl(input, base) {
     throw new Error('TikTok devolvió una dirección de descarga desconocida.');
   }
   return url;
+}
+
+function parseVideo(data) {
+  const candidates = [data?.play, data?.wmplay, data?.hdplay];
+  const urls = [...new Set(candidates.filter(Boolean))].flatMap(candidate => {
+    try { return [mediaUrl(candidate, provider)]; }
+    catch { return []; }
+  });
+  return { urls, title: data?.title || '', duration: Number(data?.duration) || 0 };
 }
 
 export async function resolveTikTokVideo(link) {
@@ -71,13 +115,9 @@ export async function resolveTikTokVideo(link) {
     if (attempt === 1) throw new Error('El proveedor de TikTok limitó las descargas. Probá en un rato.');
     await delay(1200);
   }
-  const candidates = [data?.play, data?.wmplay, data?.hdplay];
-  const urls = [...new Set(candidates.filter(Boolean))].flatMap(candidate => {
-    try { return [mediaUrl(candidate, provider)]; }
-    catch { return []; }
-  });
-  if (!urls.length) throw new Error('No pude obtener un video de ese enlace. Probá con un video público de TikTok.');
-  return { urls, title: data.title || '', duration: Number(data.duration) || 0 };
+  const video = parseVideo(data);
+  if (!video.urls.length) throw new Error('No pude obtener un video de ese enlace. Probá con un video público de TikTok.');
+  return video;
 }
 
 async function downloadFrom(url, limit, signal) {
