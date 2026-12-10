@@ -6,6 +6,18 @@ import { transcode } from './ffmpeg.js';
 const watermark = fileURLToPath(new URL('../assets/ghost-sticker-watermark.png', import.meta.url));
 const channel = 'https://whatsapp.com/channel/0029VbBvO6u2f3EGGL1Hx22u';
 
+export const sticker30FpsProfiles = [
+  [30, 64, 512],
+  [30, 49, 432, 500],
+  [30, 38, 336, 1100],
+  [30, 32, 288, 1600]
+];
+
+export function has30Fps(image) {
+  const duration = image.frames.reduce((time, frame) => time + frame.delay, 0);
+  return duration > 0 && image.frames.length * 1000 / duration >= 29.8;
+}
+
 export function addStickerInfo(image, { packId, pack = 'Ghost Bot', author = 'Ghost Bot', emojis = [] }) {
   const metadata = Buffer.from(JSON.stringify({
     'sticker-pack-id': packId,
@@ -21,12 +33,14 @@ export function addStickerInfo(image, { packId, pack = 'Ghost Bot', author = 'Gh
 }
 
 export async function encodeSticker(input, folder, {
-  animated, fps, quality, maxSeconds, detail = 512, compression = 4, cropToSquare = false
+  animated, fps, quality, maxSeconds, detail = 512, compression = 4, cropToSquare = false,
+  opaqueVideo = false, motionThreshold
 }) {
   const output = path.join(folder, 'sticker.webp');
-  const reducedDetail = detail < 512 ? `scale=${detail}:${detail}:force_original_aspect_ratio=decrease,` : '';
+  const reducedDetail = detail < 512 ? `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:flags=area,` : '';
   const crop = cropToSquare ? "crop='min(iw,ih)':'min(iw,ih)':exact=1," : '';
-  const square = `${crop}${reducedDetail}scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1`;
+  const square = `${crop}${reducedDetail}scale=512:512:force_original_aspect_ratio=decrease:flags=bilinear,` +
+    `format=${opaqueVideo ? 'yuv420p' : 'rgba'},pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1`;
   const filters = animated
     ? ['-vf', `fps=${fps},${square}`]
     : ['-i', watermark, '-filter_complex_threads', '2',
@@ -35,7 +49,8 @@ export async function encodeSticker(input, folder, {
     '-i', input, ...filters,
     ...(maxSeconds ? ['-t', String(maxSeconds)] : []),
     '-an', '-c:v', animated ? 'libwebp_anim' : 'libwebp',
-    '-compression_level', String(compression), '-q:v', String(quality),
+    '-compression_level', String(compression), '-quality', String(quality),
+    ...(opaqueVideo && motionThreshold ? ['-cr_threshold', String(motionThreshold), '-cr_size', '16'] : []),
     ...(animated ? ['-loop', '0'] : ['-frames:v', '1']), output
   ]);
   return fs.readFile(output);

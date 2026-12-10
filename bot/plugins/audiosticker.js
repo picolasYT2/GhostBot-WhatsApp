@@ -10,7 +10,7 @@ import path from 'node:path';
 import { downloadMediaMessage, normalizeMessageContent, prepareWAMessageMedia } from '@whiskeysockets/baileys';
 import webp from 'node-webpmux';
 import { animatedWebpToGif, ffprobe, temporaryMedia, transcode } from '../utils/ffmpeg.js';
-import { addStickerInfo, encodeSticker } from '../utils/stickerBranding.js';
+import { addStickerInfo, encodeSticker, has30Fps, sticker30FpsProfiles } from '../utils/stickerBranding.js';
 import { downloadTikTokVideo, parseTikTokLink, resolveTikTokVideo } from '../utils/tiktokVideo.js';
 import { startAiLoading } from '../utils/aiLoading.js';
 
@@ -69,17 +69,20 @@ function durationOf(info, type) {
     || Number(info.format?.duration) || 0;
 }
 
-function stickerProfiles(animated, duration) {
-  if (!animated) return [[1, 82, 512], [1, 55, 512], [1, 30, 512]];
-  const fps = Math.min(10, Math.floor(1800 / duration) / 10);
-  return [
-    [fps, duration <= 25 ? 45 : 34, duration <= 25 ? 512 : 384],
-    [Math.max(0.75, Math.floor(fps * 7) / 10), 24, 320],
-    [Math.max(0.5, Math.floor(fps * 4) / 10), 14, 240]
-  ];
+function stickerProfiles(animated, duration, longMode) {
+  if (!animated) return [[1, 94, 512], [1, 82, 512], [1, 60, 512], [1, 30, 512]];
+  const fps = duration <= 65 ? 7 : 5;
+  const adaptive = duration <= 10
+    ? [[18, 44, 448], [16, 28, 320, 800], [12, 16, 224, 1300], [8, 12, 160, 1700]]
+    : duration <= 35
+      ? [[12, 22, 192, 1000], [8, 15, 160, 1500], [6, 12, 128, 1800], [4, 10, 96, 2400]]
+      : [[fps, 18, 160, 1500], [fps - 2, 10, 88, 2200], [2.5, 8, 72, 2800], [1.25, 10, 96, 2400]];
+  const preferred = longMode || duration > 35 ? [] : sticker30FpsProfiles.slice(duration <= 10 ? 0 : 1);
+  // FPS zero keeps the first frame if even the smallest animation exceeds the budget.
+  return [...preferred, ...adaptive, [0, 70, 384], [0, 40, 256]];
 }
 
-async function makeSticker(input, folder, bytes, kind, info, pack, author) {
+async function makeSticker(input, folder, bytes, kind, info, pack, author, longMode) {
   const image = new webp.Image();
   let animated = kind === 'video';
   let duration = durationOf(info, 'video');
@@ -89,6 +92,12 @@ async function makeSticker(input, folder, bytes, kind, info, pack, author) {
     animated = image.hasAnim;
     if (animated) {
       duration = image.frames.reduce((total, frame) => total + frame.delay, 0) / 1000;
+      if ((longMode || has30Fps(image)) && image.width === 512 && image.height === 512 &&
+          duration <= MAX_SECONDS && bytes.length <= MAX_WEBP_BYTES) {
+        addStickerInfo(image, { packId: 'yt.picolas.ghost.audiosticker', pack, author, emojis: ['🔊'] });
+        const result = await image.save(null);
+        if (result.length <= MAX_WEBP_BYTES) return { bytes: result, animated };
+      }
       await fs.writeFile(input, await animatedWebpToGif(bytes));
     }
   } else if (info.streams?.some(stream => stream.width > 4096 || stream.height > 4096)) {
@@ -96,15 +105,24 @@ async function makeSticker(input, folder, bytes, kind, info, pack, author) {
   }
   const maxBytes = animated ? MAX_WEBP_BYTES : 420 * 1024;
   const seconds = Math.min(MAX_SECONDS, duration || MAX_SECONDS);
-  for (const [fps, quality, detail] of stickerProfiles(animated, seconds)) {
-    const encoded = await encodeSticker(input, folder, {
-      animated, fps, quality, detail, compression: 2, maxSeconds: MAX_SECONDS, cropToSquare: true
-    });
+  for (const [fps, quality, detail, motionThreshold] of stickerProfiles(animated, seconds, longMode)) {
+    const moving = animated && fps > 0;
+    let encoded;
+    try {
+      encoded = await encodeSticker(input, folder, {
+        animated: moving, fps, quality, detail, compression: 2,
+        maxSeconds: moving ? MAX_SECONDS : undefined, cropToSquare: true,
+        opaqueVideo: moving && kind === 'video', motionThreshold
+      });
+    } catch (error) {
+      if (moving && error.killed) continue;
+      throw error;
+    }
     if (encoded.length > maxBytes) continue;
     await image.load(encoded);
     addStickerInfo(image, { packId: 'yt.picolas.ghost.audiosticker', pack, author, emojis: ['🔊'] });
     const result = await image.save(null);
-    if (result.length <= maxBytes) return { bytes: result, animated: image.hasAnim };
+    if (result.length <= maxBytes) return { bytes: result, animated: Boolean(image.hasAnim) };
   }
   throw new Error('El sticker quedó demasiado grande. Usá un video más corto o una imagen más simple.');
 }
@@ -262,8 +280,10 @@ export default {
   description: 'Crea stickers con audio de hasta 2 minutos a partir de un archivo o un enlace de TikTok. Alias .as, .sa y #s+a.',
 
   async execute({ message, sock, args, config }) {
-    const tiktok = parseTikTokLink(args[0]);
-    const text = (tiktok ? args.slice(1) : args).join(' ').trim();
+    const longMode = args.includes('--largo');
+    const mediaArgs = args.filter(arg => arg !== '--largo');
+    const tiktok = parseTikTokLink(mediaArgs[0]);
+    const text = (tiktok ? mediaArgs.slice(1) : mediaArgs).join(' ').trim();
     const key = keyFor(message, sock);
     if (!tiktok && /^(cancelar|cancel|batal|stop)$/i.test(text)) {
       return message.reply(sessions.delete(key) ? 'Sesión cancelada.' : 'No hay una sesión de sticker activa.');
@@ -280,7 +300,7 @@ export default {
       if (session && audio) return queueSessionAudio(message, sock, key, session, audio);
       return message.reply(session
         ? 'Enviá un audio o un video. Usá .as cancelar para cerrar la sesión.'
-        : 'Respondé con #s+a, .as o .sa a una foto, un sticker o un video de hasta 2 minutos. También podés escribir .as seguido de un enlace de TikTok. Con foto o sticker tenés 60 segundos para enviar un audio. Con video se usa su sonido. Personalizá con .as Paquete|Autor.');
+        : 'Respondé con .as a una foto, un sticker o un video de hasta dos minutos, o pasale un enlace de TikTok. El bot prioriza 30 FPS en clips cortos y ajusta la calidad automáticamente. Con foto o sticker tenés 60 segundos para enviar audio.');
     }
     const pending = visual.kind !== 'video' && !audio ? reserveSession(key) : null;
     withJob(message, sock, key, async stage => {
@@ -310,7 +330,7 @@ export default {
           throw new Error('El video debe durar hasta 2 minutos.');
         }
         const sticker = await makeSticker(input, folder, bytes, visual.kind, info,
-          pack || config.botName, author || config.ownerName);
+          pack || config.botName, author || config.ownerName, longMode);
         stage('Preparando el audio');
         const sound = audio ? await downloadAudio(audio, sock)
           : visual.kind === 'video' ? await makeAudio(input, folder, info) : null;
