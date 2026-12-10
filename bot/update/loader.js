@@ -3,9 +3,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { readHttpText } from "../utils/readHttpText.js";
 
-export const updateAddress = "https://raw.githubusercontent.com/picolasYT2/GhostBot-WhatsApp/main/updates/latest-android-097.json";
-export const baseVersion = 49;
-export const runtime = "ghost-android-097";
+export const updateAddress = "https://raw.githubusercontent.com/picolasYT2/GhostBot-WhatsApp/main/updates/latest-android-100.json";
+export const baseVersion = 56;
+export const runtime = "ghost-android-100";
 export const maxBundleBytes = 4 * 1024 * 1024;
 export const updatePath = /^(?:index\.js|config\.js|package\.json|(?:plugins|utils)\/[a-zA-Z0-9_.-]+\.js|assets\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)$/;
 
@@ -13,7 +13,7 @@ function digest(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-export function verifyUpdate(serialized, publicKey, packageJson) {
+export function verifyUpdate(serialized, publicKey, packageJson, { afterVersion = baseVersion } = {}) {
   if (Buffer.byteLength(serialized) > maxBundleBytes) throw new Error("Bundle demasiado grande");
   const { payload, signature } = JSON.parse(serialized);
   if (typeof payload !== "string" || typeof signature !== "string") throw new Error("Formato inválido");
@@ -21,7 +21,7 @@ export function verifyUpdate(serialized, publicKey, packageJson) {
   if (!verify("sha256", bytes, publicKey, Buffer.from(signature, "base64"))) throw new Error("Firma inválida");
 
   const update = JSON.parse(bytes);
-  if (update.runtime !== runtime || !Number.isSafeInteger(update.version) || update.version <= baseVersion ||
+  if (update.runtime !== runtime || !Number.isSafeInteger(update.version) || update.version <= afterVersion ||
       !Array.isArray(update.files) || update.files.length < 3 || update.files.length > 600) {
     throw new Error("Revisión incompatible");
   }
@@ -75,7 +75,7 @@ export async function loadBotUpdate(botRoot, request = fetch, { keepDirectory, o
       });
       if (response.ok) {
         const contents = await readHttpText(response, maxBundleBytes);
-        const latest = verifyUpdate(contents, key, packageJson);
+        const latest = verifyUpdate(contents, key, packageJson, { afterVersion: 0 });
         if (latest.version > (cached?.version || baseVersion)) {
           installed = await materialize(folder, latest);
           const staging = await fs.mkdtemp(path.join(folder, "download-"));

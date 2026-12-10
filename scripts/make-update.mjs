@@ -7,7 +7,7 @@ import { baseVersion, maxBundleBytes, runtime, updateAddress, updatePath, verify
 const root = fileURLToPath(new URL("../", import.meta.url));
 const bot = path.join(root, "bot");
 const version = Number(process.argv[2]);
-if (!Number.isSafeInteger(version) || version <= baseVersion) throw new Error("Indicá una revisión mayor que " + baseVersion);
+if (!Number.isSafeInteger(version) || version < baseVersion) throw new Error("Indicá una revisión mayor o igual a " + baseVersion);
 
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
@@ -33,7 +33,7 @@ const contents = JSON.stringify({
   signature: sign("sha256", payload, privateKey).toString("base64")
 }) + "\n";
 if (Buffer.byteLength(contents) > maxBundleBytes) throw new Error("Bundle demasiado grande");
-verifyUpdate(contents, await fs.readFile(path.join(bot, "update", "public.pem")), packageJson);
+verifyUpdate(contents, await fs.readFile(path.join(bot, "update", "public.pem")), packageJson, { afterVersion: 0 });
 const directory = path.join(root, "updates");
 await fs.mkdir(directory, { recursive: true });
 await fs.writeFile(path.join(directory, new URL(updateAddress).pathname.split("/").at(-1)), contents);

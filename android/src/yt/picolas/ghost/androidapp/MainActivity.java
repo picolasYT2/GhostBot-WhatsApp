@@ -67,6 +67,7 @@ public final class MainActivity extends Activity {
     private static final String[] AI_NAMES = {"Gemini", "ChatGPT", "DeepSeek", "NVIDIA Nemotron", "Claude Haiku 5.5"};
     private static final ExecutorService AI_TESTS = Executors.newFixedThreadPool(2);
     private static final ExecutorService DUCK_TESTS = Executors.newSingleThreadExecutor();
+    private static final ExecutorService UPDATE_CHECKS = Executors.newSingleThreadExecutor();
     private static final Set<String> AI_TESTING = ConcurrentHashMap.newKeySet();
     private final Map<String, TextView> aiStates = new LinkedHashMap<>();
     private final Map<String, View> aiButtons = new LinkedHashMap<>();
@@ -75,6 +76,9 @@ public final class MainActivity extends Activity {
     private ScrollView scroller;
     private TextView status, detail, logs, startQr, startCode, stop, remove, count, pairTitle, pairCode;
     private TextView startControl, stopControl, uptime, activityTitle;
+    private TextView updateControl, updateDetail;
+    private boolean checkingUpdate;
+    private String updateMessage = "";
     private TextView messageCount, commandCount, ramCount, pluginCount, subbotCount, channelDetail, groupDetail, aiDetail;
     private LinearLayout controls, uptimePanel;
     private String renderedStage = "";
@@ -261,6 +265,11 @@ public final class MainActivity extends Activity {
         controls.addView(startControl, first);
         controls.addView(stopControl, new LinearLayout.LayoutParams(0, dp(51), 1));
         add(card, controls, 17);
+        updateControl = button("Buscar actualización del bot", false, this::checkBotUpdate);
+        add(card, updateControl, 10);
+        updateDetail = label("", 13, muted, false);
+        add(card, updateDetail, 5);
+        renderUpdateControl();
         remove = button("Borrar sesión del bot principal", false, this::askReset);
         add(card, remove, 10);
         add(content, card, 0);
@@ -834,6 +843,45 @@ public final class MainActivity extends Activity {
         } catch (RuntimeException error) {
             Toast.makeText(this, "Android no pudo iniciar el servicio.", Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void checkBotUpdate() {
+        if (checkingUpdate || BotService.resettingSession) return;
+        checkingUpdate = true;
+        updateMessage = "Buscando la última versión…";
+        renderUpdateControl();
+        android.content.Context app = getApplicationContext();
+        UPDATE_CHECKS.execute(() -> {
+            String message;
+            try {
+                JSONObject result = BotService.checkUpdate(app);
+                int version = result.getInt("version");
+                int next = result.optInt("next");
+                if (next > version) {
+                    message = result.optBoolean("deferred")
+                        ? "Revisión " + next + " lista para el próximo inicio."
+                        : "Revisión " + next + " descargada. El bot se reiniciará.";
+                } else if (result.optBoolean("failedBoot") || result.optBoolean("unavailable")) {
+                    message = "No se pudo completar la actualización. Revisión disponible: " + version + ".";
+                } else {
+                    message = "Última revisión disponible: " + version + ".";
+                }
+            } catch (Exception error) {
+                message = "No se pudo buscar la actualización. Probá de nuevo.";
+            }
+            String statusMessage = message;
+            runOnUiThread(() -> {
+                checkingUpdate = false;
+                updateMessage = statusMessage;
+                if (!isDestroyed()) renderUpdateControl();
+            });
+        });
+    }
+
+    private void renderUpdateControl() {
+        updateControl.setEnabled(!checkingUpdate);
+        updateDetail.setText(updateMessage);
+        updateDetail.setVisibility(updateMessage.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private void update() {

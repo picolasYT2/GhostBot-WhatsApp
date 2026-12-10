@@ -55,7 +55,7 @@ public final class BotService extends Service {
     private static volatile DuckLocal localDuck;
 
     static File botDirectory(Context context) {
-        return new File(context.getFilesDir(), "bot-v25");
+        return new File(context.getFilesDir(), "bot-v31");
     }
 
     static File workDirectory(Context context) {
@@ -292,6 +292,57 @@ public final class BotService extends Service {
         env.put("GHOST_WEBPMUX", new File(nativeLibs, "libghost_webpmux.so").getAbsolutePath());
         env.put("GHOST_DWEBP", new File(nativeLibs, "libghost_dwebp.so").getAbsolutePath());
         return builder;
+    }
+
+    static JSONObject checkUpdate(Context context) throws Exception {
+        if (!running && ENGINE_LOCK.tryLock()) {
+            try {
+                if (!running) {
+                    File bot = botDirectory(context);
+                    prepareBot(context, bot, () -> Thread.currentThread().isInterrupted());
+                    Process check = nodeProcess(context, bot, "boot.js", "--check-update").start();
+                    try {
+                        if (!check.waitFor(30, TimeUnit.SECONDS) || check.exitValue() != 0) {
+                            throw new IOException("El motor no completó la búsqueda.");
+                        }
+                        try (BufferedReader reader = new BufferedReader(new InputStreamReader(check.getInputStream(), StandardCharsets.UTF_8))) {
+                            for (String line; (line = reader.readLine()) != null;) {
+                                if (line.startsWith("{") && line.endsWith("}")) return new JSONObject(line);
+                            }
+                        }
+                        throw new IOException("El motor no informó la revisión.");
+                    } finally {
+                        if (check.isAlive()) check.destroyForcibly();
+                    }
+                }
+            } finally {
+                ENGINE_LOCK.unlock();
+            }
+        }
+        if (!running) throw new IOException("El motor todavía se está deteniendo.");
+        File work = workDirectory(context);
+        Files.createDirectories(work.toPath());
+        File request = new File(work, "update-request");
+        File response = new File(work, "update-result.json");
+        File temporary = File.createTempFile("update-request-", ".tmp", work);
+        String id = java.util.UUID.randomUUID().toString();
+        try {
+            Files.write(temporary.toPath(), id.getBytes(StandardCharsets.UTF_8));
+            Files.move(temporary.toPath(), request.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            long deadline = SystemClock.elapsedRealtime() + 45_000;
+            while (running && SystemClock.elapsedRealtime() < deadline) {
+                if (response.isFile()) {
+                    JSONObject result = new JSONObject(new String(Files.readAllBytes(response.toPath()), StandardCharsets.UTF_8));
+                    if (id.equals(result.optString("id"))) return result;
+                }
+                Thread.sleep(250);
+            }
+            throw new IOException("El motor no respondió a tiempo.");
+        } finally {
+            Files.deleteIfExists(temporary.toPath());
+            Files.deleteIfExists(request.toPath());
+        }
     }
 
     static JSONObject runAiProbe(Context context, String provider) throws Exception {
