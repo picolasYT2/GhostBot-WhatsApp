@@ -7,6 +7,7 @@ import { bindBaileysEvents, createBaileysSessionRuntime } from "./baileysCompat.
 import { patchSubbotState } from "./appState.js";
 import { logInfo, logWarn } from "./logger.js";
 import { getCommandPrefix } from "./commandPrefix.js";
+import { botIds } from "./groupFeatures.js";
 import audioSticker from "../plugins/audiosticker.js";
 
 const subbotStore = global.subbotStore || (global.subbotStore = new Map());
@@ -373,6 +374,12 @@ export function listSubbots() {
 
 export function listPublicSubbots() {
   return [];
+}
+
+export function linkedGhostBotIds(client) {
+  const sockets = [client?.sock, client?.mainClientRef?.sock,
+    ...[...subbotStore.values()].map(entry => entry.sock).filter(sock => sock?.authState?.creds?.registered)];
+  return [...new Set(sockets.filter(Boolean).flatMap(botIds))];
 }
 
 export function getSubbot(phone) {

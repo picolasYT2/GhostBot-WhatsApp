@@ -2,6 +2,7 @@ import { answerBotQuestion } from "./botHelp.js";
 import { getCommandPrefix } from "./commandPrefix.js";
 import { startGroupPromos, stopGroupPromos } from "./groupPromos.js";
 import { moderateGroupLanguage } from "./groupModeration.js";
+import { moderateUnofficialBot } from "./groupAdminAi.js";
 import { requestConfirmedPairingCode } from "./confirmedPairing.js";
 import { handleAgentMessage } from "./agentChat.js";
 import { checkGroupLinks, greetGroupMembers } from "./groupFeatures.js";
@@ -319,11 +320,11 @@ async function buildChatAdapter(sock, rawMessage) {
   };
 }
 
-function resolveQuotedMessage(quotedKey, context) {
+function resolveQuotedMessage(quotedKey, context, cachedOnly) {
   if (!quotedKey) return null;
   const cached = messageStore.get(`${quotedKey.remoteJid}:${quotedKey.id}`);
   if (cached) return cached;
-  return context?.quotedMessage ? { key: quotedKey, message: context.quotedMessage } : null;
+  return !cachedOnly && context?.quotedMessage ? { key: quotedKey, message: context.quotedMessage } : null;
 }
 
 function buildDataShape(rawMessage, normalized, mediaInfo, type) {
@@ -381,8 +382,8 @@ function buildMessageAdapter(sock, rawMessage, destination = getMessageDestinati
           : undefined;
       return await sendCompatMessage(sock, destination, content, options, quoted);
     },
-    async getQuotedMessage() {
-      const quotedRaw = resolveQuotedMessage(quotedKey, context);
+    async getQuotedMessage({ cachedOnly = false } = {}) {
+      const quotedRaw = resolveQuotedMessage(quotedKey, context, cachedOnly);
       if (!quotedRaw) {
         throw new Error("No se encontro el mensaje citado en memoria.");
       }
@@ -425,6 +426,11 @@ function buildClientAdapter(sock) {
   const adapter = {
     sock,
     commands: new Map(),
+    recentGroupMessages(jid) {
+      if (!isJidGroup(jid)) return [];
+      return [...messageStore.values()].reverse().filter(raw => raw.key.remoteJid === jid)
+        .slice(0, 100).map(raw => buildMessageAdapter(sock, raw));
+    },
     info: {
       wid: {}
     },
@@ -669,6 +675,7 @@ export async function bindBaileysEvents({
     const prefix = getCommandPrefix(prompt, config.prefix);
     const isCommand = Boolean(prefix);
     if (!isCommand) {
+      void moderateUnofficialBot(sock, message, config.prefix, client).catch(error => logWarn(`Admin AI: ${error.message}`));
       void moderateGroupLanguage(sock, message).catch(error => logWarn(`Moderación: ${error.message}`));
     }
     if (message.quotedId && prompt && !isCommand) {
