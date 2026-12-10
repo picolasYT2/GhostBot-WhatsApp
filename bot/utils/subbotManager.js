@@ -519,16 +519,11 @@ export async function startSubbot({
     };
   } catch (error) {
     const message = String(error?.message || "No se pudo generar el codigo.");
-    touchEntry(entry, {
-      client: null,
-      sock: null,
-      status: "error",
-      error: message
-    });
-
-    try {
+    if (subbotStore.get(normalizedPhone) === entry && entry.sock === runtime.sock && !entry.shuttingDown &&
+        entry.status !== "registered" && entry.status !== "ready") {
+      touchEntry(entry, { client: null, sock: null, status: "error", error: message });
       await closeClient(runtime.client);
-    } catch {}
+    }
 
     throw new Error(message);
   }

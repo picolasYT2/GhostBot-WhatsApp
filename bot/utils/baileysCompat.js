@@ -564,7 +564,6 @@ export async function createBaileysSessionRuntime({
     isRegistered: state.creds.registered,
     async requestSubbotPairingCode(phone) {
       await pairingReady;
-      await sock.waitForSocketOpen();
       return requestConfirmedPairingCode(sock, phone, browser);
     },
     async getSubbotQr() {

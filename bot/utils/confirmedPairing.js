@@ -1,11 +1,42 @@
 import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   Curve, S_WHATSAPP_NET, aesEncryptCTR, bytesToCrockford, derivePairingCodeKey,
   getBinaryNodeChild, getBinaryNodeChildBuffer, getCompanionPlatformId, jidEncode
 } from "@whiskeysockets/baileys";
 
+const retryDelays = [1000, 2000];
+const retryableStatuses = new Set([500, 502, 503, 504]);
+
 export async function requestConfirmedPairingCode(sock, phone, browser) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await sock.waitForSocketOpen();
+      return await requestCode(sock, phone, browser);
+    } catch (error) {
+      // Baileys puts an IQ error's real status in data, while Boom defaults to 500.
+      const iqStatus = Number(error?.data?.code ?? error?.data);
+      const status = (iqStatus >= 400 && iqStatus < 600) ? iqStatus : Number(error?.output?.statusCode);
+      if (retryableStatuses.has(iqStatus)) {
+        if (attempt < retryDelays.length && sock.ws.isOpen && !sock.authState.creds.account &&
+            !sock.authState.creds.registered) {
+          await delay(retryDelays[attempt]);
+          continue;
+        }
+        throw new Error(`WhatsApp tuvo un error temporal al generar el código (${status}).`);
+      }
+      if (status === 429) throw new Error("WhatsApp limitó los intentos de vínculo. Esperá antes de volver a pedir un código.");
+      if (status === 408) throw new Error("WhatsApp tardó demasiado en confirmar el vínculo (408).");
+      if (status === 428) throw new Error("WhatsApp cerró la conexión antes de confirmar el vínculo.");
+      if (status >= 400 && status < 600) throw new Error(`WhatsApp rechazó la solicitud de vínculo (${status}).`);
+      throw new Error("WhatsApp no confirmó el código de vínculo.");
+    }
+  }
+}
+
+async function requestCode(sock, phone, browser) {
   const creds = sock.authState.creds;
+  const { me, pairingCode, pairingEphemeralKeyPair } = creds;
   const code = bytesToCrockford(randomBytes(5));
   const keys = Curve.generateKeyPair();
   const salt = randomBytes(32);
@@ -41,14 +72,9 @@ export async function requestConfirmedPairingCode(sock, phone, browser) {
     }
     return code;
   } catch (error) {
-    if (!creds.account && creds.pairingCode === code) {
-      delete creds.me;
-      delete creds.pairingCode;
+    if (!creds.account && !creds.registered && creds.pairingCode === code) {
+      Object.assign(creds, { me, pairingCode, pairingEphemeralKeyPair });
     }
-    const status = Number(error?.output?.statusCode || error?.data?.code);
-    if (status === 429) throw new Error("WhatsApp limitó los intentos de vínculo. Esperá antes de volver a pedir un código.");
-    if (status === 408) throw new Error("WhatsApp tardó demasiado en confirmar el vínculo (408).");
-    if (status >= 400 && status < 600) throw new Error(`WhatsApp rechazó la solicitud de vínculo (${status}).`);
-    throw new Error("WhatsApp no confirmó el código de vínculo.");
+    throw error;
   }
 }
