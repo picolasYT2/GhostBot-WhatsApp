@@ -515,7 +515,7 @@ export async function createBaileysSessionRuntime({
   const { version, isLatest } = await preferredBaileysVersion();
 
   if (isSubbot && !state.creds.ghostSubbotBrowser) {
-    state.creds.ghostSubbotBrowser = pairingMode === "code" && !state.creds.registered ? "macOS" : "windows";
+    state.creds.ghostSubbotBrowser = "windows";
   }
   const browser = !isSubbot ? Browsers.ubuntu(botName)
     : state.creds.ghostSubbotBrowser === "macOS" ? Browsers.macOS("Chrome") : Browsers.windows("Chrome");

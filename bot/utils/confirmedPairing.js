@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  Curve, S_WHATSAPP_NET, aesEncryptCTR, bytesToCrockford, derivePairingCodeKey,
-  getBinaryNodeChild, getBinaryNodeChildBuffer, getCompanionPlatformId, jidEncode
+  S_WHATSAPP_NET, aesEncryptCTR, bytesToCrockford, derivePairingCodeKey,
+  getCompanionPlatformId, jidEncode
 } from "@whiskeysockets/baileys";
 
 const retryDelay = 2500;
@@ -51,16 +51,14 @@ async function requestCode(sock, phone, browser) {
   const creds = sock.authState.creds;
   const { me, pairingCode, pairingEphemeralKeyPair } = creds;
   const code = bytesToCrockford(randomBytes(5));
-  const keys = Curve.generateKeyPair();
   const salt = randomBytes(32);
   const iv = randomBytes(16);
   const key = await derivePairingCodeKey(code, salt);
-  const wrapped = Buffer.concat([salt, iv, aesEncryptCTR(keys.public, key, iv)]);
+  const wrapped = Buffer.concat([salt, iv, aesEncryptCTR(pairingEphemeralKeyPair.public, key, iv)]);
   const jid = jidEncode(phone, "s.whatsapp.net");
 
   // The receive handler needs these in memory even if the approval arrives quickly.
   creds.pairingCode = code;
-  creds.pairingEphemeralKeyPair = keys;
   creds.me = { id: jid, name: "~" };
   try {
     const result = await sock.query({
@@ -74,19 +72,17 @@ async function requestCode(sock, phone, browser) {
           { tag: "companion_server_auth_key_pub", attrs: {}, content: creds.noiseKey.public },
           { tag: "companion_platform_id", attrs: {}, content: getCompanionPlatformId(browser) },
           { tag: "companion_platform_display", attrs: {}, content: `${browser[1]} (${browser[0]})` },
-          { tag: "link_code_pairing_nonce", attrs: {}, content: Buffer.from([0]) }
+          { tag: "link_code_pairing_nonce", attrs: {}, content: "0" }
         ]
       }]
     }, 15_000);
-    const confirmation = getBinaryNodeChild(result, "link_code_companion_reg");
-    const ref = getBinaryNodeChildBuffer(confirmation || result, "link_code_pairing_ref");
-    if (result?.attrs?.type !== "result" || !ref?.length) {
+    if (result?.attrs?.type !== "result") {
       throw new Error("WhatsApp no confirmó el código de vínculo.");
     }
     return code;
   } catch (error) {
     if (!creds.account && !creds.registered && creds.pairingCode === code) {
-      Object.assign(creds, { me, pairingCode, pairingEphemeralKeyPair });
+      Object.assign(creds, { me, pairingCode });
     }
     throw error;
   }

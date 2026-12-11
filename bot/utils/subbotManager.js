@@ -152,7 +152,7 @@ function normalizeDisconnectReason(reason) {
   return String(statusCode || reason || "desconectado");
 }
 
-function attachSubbotLifecycle({ sock, runtime, entry, mainClient, ownerChat, notifyOwner }) {
+function attachSubbotLifecycle({ sock, runtime, entry, mainClient, ownerChat, notifyOwner, prefix }) {
   sock.ev.on("connection.update", async (update) => {
     const { connection, lastDisconnect, isNewLogin } = update;
     if (entry.sock !== sock || subbotStore.get(entry.phone) !== entry) return;
@@ -194,16 +194,28 @@ function attachSubbotLifecycle({ sock, runtime, entry, mainClient, ownerChat, no
       const reasonText = normalizeDisconnectReason(lastDisconnect);
 
       if (Number(reasonText) === DisconnectReason.loggedOut) {
-        const error = "WhatsApp rechazó o cerró la sesión del subbot (401). Volvé a vincularlo.";
+        if (entry.status === "invalidating") return;
+        const wasLinked = Boolean(sock.authState.creds.account || sock.authState.creds.registered) ||
+          ["ready", "registered"].includes(entry.status);
+        const error = wasLinked
+          ? "WhatsApp cerró la sesión del subbot (401)."
+          : "WhatsApp rechazó el vínculo antes de completarlo (401).";
+        touchEntry(entry, {
+          status: "invalidating", pairingCode: "", qr: "", pairingExpiresAt: 0, error
+        });
+        const revocation = runtime.invalidateSubbotCredentials();
+        entry.revocation = revocation;
         try {
-          await runtime.invalidateSubbotCredentials();
+          await revocation;
         } catch (cause) {
           logWarn(`No se pudo guardar el cierre de sesión del subbot: ${cause.message}`);
+        } finally {
+          if (entry.revocation === revocation) entry.revocation = null;
         }
         if (entry.sock !== sock || entry.shuttingDown || subbotStore.get(entry.phone) !== entry) return;
         touchEntry(entry, { client: null, sock: null, status: "disconnected", pairingCode: "", error });
         if (notifyOwner) {
-          await notify(mainClient, ownerChat, `${error}\nPedí un vínculo nuevo con .code +${entry.phone} o .qr +${entry.phone}.`);
+          await notify(mainClient, ownerChat, `${error}\nPedí un código nuevo con ${prefix}code +${entry.phone}.`);
         }
         return;
       }
@@ -338,7 +350,8 @@ async function bootSubbotRuntime({
     entry,
     mainClient,
     ownerChat,
-    notifyOwner
+    notifyOwner,
+    prefix: config.prefix || "."
   });
 
   return runtime;
@@ -424,6 +437,7 @@ export async function stopSubbot(phone, { authRoot } = {}) {
   if (entry) {
     touchEntry(entry, { status: "stopping", shuttingDown: true });
     clearTimeout(entry.reconnectTimer);
+    await entry.revocation?.catch(() => {});
     await destroyClient(entry.client);
   }
 
@@ -465,6 +479,9 @@ export async function startSubbot({
     };
   }
 
+  if (existing?.status === "invalidating") {
+    throw new Error("Estoy terminando de cerrar el vínculo anterior. Volvé a pedir el código en unos segundos.");
+  }
   if (existing && ["starting", "reconnecting", "stopping"].includes(existing.status)) {
     throw new Error("Ya hay una solicitud de vínculo en curso para ese número. Esperá su respuesta.");
   }

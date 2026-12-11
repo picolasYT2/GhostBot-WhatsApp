@@ -21,7 +21,8 @@ async function sendPairing(result, { message, sock, qr }) {
       }));
     } else {
       sent.push(await message.reply(start + "\n*›* Elegí *Vincular con el número de teléfono*. El código está en el siguiente mensaje."));
-      sent.push(await message.reply(result.pairingCode));
+      const code = String(result.pairingCode);
+      sent.push(await message.reply(code.replace(/^([A-Z0-9]{4})([A-Z0-9]{4})$/i, "$1-$2")));
     }
   } finally {
     if (sock?.sendMessage && sent.some(item => item?.key?.id)) {
