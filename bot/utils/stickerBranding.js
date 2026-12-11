@@ -6,18 +6,6 @@ import { transcode } from './ffmpeg.js';
 const watermark = fileURLToPath(new URL('../assets/ghost-sticker-watermark.png', import.meta.url));
 const channel = 'https://whatsapp.com/channel/0029VbBvO6u2f3EGGL1Hx22u';
 
-export const sticker30FpsProfiles = [
-  [30, 64, 512],
-  [30, 49, 432, 500],
-  [30, 38, 336, 1100],
-  [30, 32, 288, 1600]
-];
-
-export function has30Fps(image) {
-  const duration = image.frames.reduce((time, frame) => time + frame.delay, 0);
-  return duration > 0 && image.frames.length * 1000 / duration >= 29.8;
-}
-
 export function addStickerInfo(image, { packId, pack = 'Ghost Bot', author = 'Ghost Bot', emojis = [] }) {
   const metadata = Buffer.from(JSON.stringify({
     'sticker-pack-id': packId,
@@ -34,7 +22,7 @@ export function addStickerInfo(image, { packId, pack = 'Ghost Bot', author = 'Gh
 
 export async function encodeSticker(input, folder, {
   animated, fps, quality, maxSeconds, detail = 512, compression = 4, cropToSquare = false,
-  opaqueVideo = false, motionThreshold
+  opaqueVideo = false
 }) {
   const output = path.join(folder, 'sticker.webp');
   const reducedDetail = detail < 512 ? `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:flags=area,` : '';
@@ -50,7 +38,6 @@ export async function encodeSticker(input, folder, {
     ...(maxSeconds ? ['-t', String(maxSeconds)] : []),
     '-an', '-c:v', animated ? 'libwebp_anim' : 'libwebp',
     '-compression_level', String(compression), '-quality', String(quality),
-    ...(opaqueVideo && motionThreshold ? ['-cr_threshold', String(motionThreshold), '-cr_size', '16'] : []),
     ...(animated ? ['-loop', '0'] : ['-frames:v', '1']), output
   ]);
   return fs.readFile(output);
