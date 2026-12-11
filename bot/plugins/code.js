@@ -6,6 +6,7 @@ import { PairingRateLimitError } from "../utils/confirmedPairing.js";
 import { isPrivatePairingChat, normalizePairingPhone, senderPairingPhone } from "../utils/pairingPhone.js";
 
 const pendingCodes = new Map();
+const retryBackoff = [4 * 60_000, 8 * 60_000];
 
 async function sendPairing(result, { message, sock, qr }) {
   if (result.alreadyLinked || result.pairingCode === "YA_VINCULADO") {
@@ -37,12 +38,15 @@ async function sendPairing(result, { message, sock, qr }) {
 
 function scheduleCodeRetry(error, request, { message, sock }) {
   if (pendingCodes.has(request.phone)) return false;
-  const pending = { ownerChat: message.from, timer: null };
+  const pending = { ownerChat: message.from, timer: null, retryAt: error.retryAt, attempts: 0 };
+  const arm = () => {
+    const remaining = Math.max(0, pending.retryAt - Date.now());
+    pending.timer = setTimeout(run, Math.min(remaining, 2 ** 31 - 1)).unref();
+  };
   const run = async () => {
     if (pendingCodes.get(request.phone) !== pending) return;
-    const remaining = error.retryAt - Date.now();
-    if (remaining > 0) {
-      pending.timer = setTimeout(run, Math.min(remaining, 2 ** 31 - 1)).unref();
+    if (pending.retryAt > Date.now()) {
+      arm();
       return;
     }
     pending.timer = null;
@@ -50,16 +54,23 @@ function scheduleCodeRetry(error, request, { message, sock }) {
       if (sock?.ws?.isOpen === false) return;
       await sendPairing(await startSubbot(request), { message, sock, qr: false });
     } catch (cause) {
+      const backoff = retryBackoff[pending.attempts];
+      if (cause instanceof PairingRateLimitError && backoff) {
+        pending.attempts++;
+        pending.retryAt = Math.max(cause.retryAt, Date.now() + backoff);
+        arm();
+        return;
+      }
       const text = cause instanceof PairingRateLimitError
-        ? "Todavía no pude generar el código. Probá de nuevo más tarde."
+        ? "WhatsApp sigue limitando los códigos para este número. La solicitud terminó sin generar un código."
         : `No pude completar el vínculo. ${cause.message}`;
       await message.reply(text).catch(() => {});
     } finally {
-      if (pendingCodes.get(request.phone) === pending) pendingCodes.delete(request.phone);
+      if (!pending.timer && pendingCodes.get(request.phone) === pending) pendingCodes.delete(request.phone);
     }
   };
   pendingCodes.set(request.phone, pending);
-  pending.timer = setTimeout(run, Math.min(Math.max(0, error.retryAt - Date.now()), 2 ** 31 - 1)).unref();
+  arm();
   return true;
 }
 
@@ -127,7 +138,7 @@ export default {
       const pending = !qr && pendingCodes.get(phone);
       if (pending) {
         return message.reply(pending.ownerChat === message.from
-          ? "Tu código ya está en espera. Te lo mando por acá cuando esté listo."
+          ? "Tu solicitud ya está en espera. Si WhatsApp habilita el código, te lo mando por acá."
           : "Ya hay una solicitud en curso para ese número.");
       }
       const notice = message.reply(qr ? "Preparando el QR…" :
@@ -146,7 +157,7 @@ export default {
         const queued = scheduleCodeRetry(error, request, { message, sock });
         await notice;
         return message.reply(queued
-          ? "Estoy preparando tu código. Te lo mando por acá apenas esté listo."
+          ? "Dejé tu solicitud en espera. Voy a reintentar y te mando el código por acá si WhatsApp lo habilita."
           : "Ya hay una solicitud en curso para ese número.");
       }
     } catch (error) {
