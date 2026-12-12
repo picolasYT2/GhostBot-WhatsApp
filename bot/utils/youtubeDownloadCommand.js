@@ -73,7 +73,7 @@ export function youtubeDownloadCommand(format, aliases, name = `yt${format}`) {
         else await downloadWithRetry(url, format, deliver);
       } catch (error) {
         const detail = error.message || "";
-        const response = /^(?:YtMP4|YTDownloader|El archivo|No se encontro|No encontré)/.test(detail) ? detail
+        const response = /^(?:YtMP4|YTDownloader|El archivo|No se encontro|No encontré|No pude descargar este video de YouTube)/.test(detail) ? detail
           : "No pude descargar o preparar el archivo. Probá con un video más corto o volvé a intentar.";
         await message.reply(response);
       }
