@@ -14,16 +14,20 @@ import { readHttpText } from "./readHttpText.js";
 
 const primary = "https://ytdownloader.tech";
 const vidssave = "https://api.vidssave.com/api/contentsite_api/media/parse";
+const gimmeclip = "https://gimmeclip.com";
 const primaryHost = host => host === "ytdownloader.tech" || host === "www.ytdownloader.tech";
 const vidssaveHost = host => host === "vidssave.com" || host.endsWith(".vidssave.com");
 const backupMediaHost = host => vidssaveHost(host) || host.endsWith(".googlevideo.com");
+const gimmeclipHost = host => host === "gimmeclip.com" || host.endsWith(".gimmeclip.com");
 const probe = promisify(execFile);
 const bytesPerMiB = 1024 * 1024;
+const maxDocumentBytes = 2_000_000_000;
 
 class YoutubeVideoSizeError extends Error {
-  constructor(bytes) {
+  constructor(bytes, limit) {
     const size = bytes ? ` (aprox. ${Math.round(bytes / bytesPerMiB)} MiB)` : "";
-    super(`El archivo${size} supera el límite de ${MAX_VIDEO_SIZE / bytesPerMiB} MiB de Ghost Bot para videos. Probá con un video más corto.`);
+    const maximum = limit === maxDocumentBytes ? "2 GB para documentos" : `${limit / bytesPerMiB} MiB para videos`;
+    super(`El archivo${size} supera el límite de ${maximum}. Probá con un video más corto.`);
   }
 }
 
@@ -36,17 +40,17 @@ async function requestJson(url, options) {
   return JSON.parse(await readHttpText(response, 512 * 1024));
 }
 
-async function resolvePrimary(source, signal) {
+async function resolvePrimary(source, signal, limit) {
   const headers = { "Content-Type": "application/json" };
   const post = body => ({ method: "POST", headers, body: JSON.stringify(body), signal });
   const info = await requestJson(primary + "/api/resolve", post({ url: source }));
   if (info.videoId !== getVideoId(source)) throw new Error("YTDownloader resolvió otro video.");
   const formats = Array.isArray(info.video) ? info.video.filter(item => item?.formatId) : [];
-  const options = formats.filter(item => !Number.isFinite(item.sizeBytes) || item.sizeBytes <= MAX_VIDEO_SIZE);
+  const options = formats.filter(item => !Number.isFinite(item.sizeBytes) || item.sizeBytes <= limit);
   const ordered = options.sort((a, b) => Math.abs(Number(a.height) - 360) - Math.abs(Number(b.height) - 360));
   const format = ordered[0];
   if (!format) {
-    if (formats.length) throw new YoutubeVideoSizeError(Math.min(...formats.map(item => item.sizeBytes)));
+    if (formats.length) throw new YoutubeVideoSizeError(Math.min(...formats.map(item => item.sizeBytes)), limit);
     throw new Error("YTDownloader no ofreció ningún formato MP4 para este video.");
   }
   const prepare = primary + "/api/prepare";
@@ -81,21 +85,44 @@ async function resolveBackup(source, signal) {
   return { file, title: info.data.title, allowedHost: backupMediaHost };
 }
 
-async function downloadVideo(media, output, signal) {
+async function resolveGimmeclip(source, signal, limit) {
+  const endpoint = gimmeclip + "/api/v0/exports";
+  const { id } = await requestJson(endpoint, {
+    method: "POST", signal, headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url: source, quality: "360", format: "mp4" })
+  });
+  if (typeof id !== "string" || !/^[a-f0-9]{33}$/i.test(id)) {
+    throw new Error("GimmeClip no devolvió una exportación válida.");
+  }
+  const job = `${endpoint}/${id}`;
+  while (true) {
+    const result = await requestJson(job, { signal });
+    if (result.state === "done") {
+      if (result.type !== "video/mp4") throw new Error("GimmeClip no exportó un MP4.");
+      if (Number(result.size) > limit) throw new YoutubeVideoSizeError(Number(result.size), limit);
+      const title = typeof result.name === "string" ? result.name.replace(/\.mp4$/i, "") : "YouTube";
+      return { file: new URL(job + "/file"), title, allowedHost: gimmeclipHost };
+    }
+    if (result.state === "error" || result.state === "cancelled") throw new Error("GimmeClip no pudo completar la exportación.");
+    await delay(3_000, undefined, { signal });
+  }
+}
+
+async function downloadVideo(media, output, signal, limit) {
   const { response } = await fetchPublic(media.file, media.allowedHost, { signal });
   const mime = response.headers.get("content-type") || "";
   const announcedSize = Number(response.headers.get("content-length"));
   if (response.status !== 200 || !response.body || !/^(?:video\/mp4|application\/octet-stream)(?:;|$)/i.test(mime) ||
-      announcedSize > MAX_VIDEO_SIZE) {
+      announcedSize > limit) {
     await response.body?.cancel().catch(() => {});
-    if (announcedSize > MAX_VIDEO_SIZE) throw new YoutubeVideoSizeError(announcedSize);
+    if (announcedSize > limit) throw new YoutubeVideoSizeError(announcedSize, limit);
     throw new Error("El proveedor no entregó un MP4.");
   }
   let size = 0;
   const counter = new Transform({
     transform(chunk, _, done) {
       size += chunk.length;
-      if (size > MAX_VIDEO_SIZE) return done(new YoutubeVideoSizeError());
+      if (size > limit) return done(new YoutubeVideoSizeError(undefined, limit));
       done(null, chunk);
     }
   });
@@ -109,32 +136,39 @@ async function downloadVideo(media, output, signal) {
   if (!info.format?.format_name?.split(",").includes("mp4") || !video || !audio) {
     throw new Error("El archivo no tiene video y audio en MP4.");
   }
+  if (size > MAX_VIDEO_SIZE) return { file: output, asDocument: true };
   const copyVideo = video.codec_name === "h264" && video.pix_fmt === "yuv420p";
   const copyAudio = audio.codec_name === "aac";
-  if (copyVideo && copyAudio) return output;
+  if (copyVideo && copyAudio) return { file: output };
   const compatible = path.join(path.dirname(output), "compatible.mp4");
   await transcode(["-protocol_whitelist", "file", "-i", output, "-map", "0:v:0", "-map", "0:a:0",
     ...(copyVideo ? ["-c:v", "copy"] : ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-crf", "26"]),
     "-c:a", copyAudio ? "copy" : "aac", "-movflags", "+faststart", compatible], { timeout: 120_000 });
   const convertedSize = (await stat(compatible)).size;
-  if (convertedSize > MAX_VIDEO_SIZE) throw new YoutubeVideoSizeError(convertedSize);
-  return compatible;
+  if (convertedSize > MAX_VIDEO_SIZE) {
+    if (limit === maxDocumentBytes) return { file: output, asDocument: true };
+    throw new YoutubeVideoSizeError(convertedSize, limit);
+  }
+  return { file: compatible };
 }
 
-export async function withYoutubeVideo(source, useFile) {
+export async function withYoutubeVideo(source, useFile, { allowDocument = false } = {}) {
   const id = getVideoId(source);
   if (!id) throw new Error("No encontré un enlace válido de YouTube.");
   const video = `https://www.youtube.com/watch?v=${id}`;
+  const limit = allowDocument ? maxDocumentBytes : MAX_VIDEO_SIZE;
   const directory = await mkdtemp(path.join(os.tmpdir(), "ghost-yt-video-"));
   try {
     const file = path.join(directory, "video.mp4");
     let prepared;
     let sizeError;
-    for (const provider of [resolvePrimary, resolveBackup]) {
+    for (const [provider, timeout] of [
+      [resolvePrimary, 55_000], [resolveBackup, 55_000], [resolveGimmeclip, 1_200_000]
+    ]) {
       try {
-        const media = await provider(video, AbortSignal.timeout(55_000));
-        const playable = await downloadVideo(media, file, AbortSignal.timeout(100_000));
-        prepared = { file: playable, title: typeof media.title === "string" ? media.title : "YouTube" };
+        const media = await provider(video, AbortSignal.timeout(timeout), limit);
+        const playable = await downloadVideo(media, file, AbortSignal.timeout(allowDocument ? 1_200_000 : 100_000), limit);
+        prepared = { ...playable, title: typeof media.title === "string" ? media.title : "YouTube" };
         break;
       } catch (error) {
         if (error instanceof YoutubeVideoSizeError) sizeError ||= error;

@@ -56,20 +56,21 @@ export function youtubeDownloadCommand(format, aliases, name = `yt${format}`) {
         const target = await getYoutubeTarget(text, { searchText: isPlay });
         const { url } = target;
         await message.reply(downloadDetails(target));
-        const deliver = async ({ file, title }) => {
+        const socket = sock || client?.sock;
+        const deliver = async ({ file, title, asDocument }) => {
           const filename = `${sanitizeFileName(title.replace(/[\u0000-\u001f\u007f]/g, ""))}.${format}`;
-          const socket = sock || client?.sock;
           if (socket?.sendMessage) {
             const quoted = !message.fromMe && message.raw?.key?.remoteJid === message.from ? { quoted: message.raw } : {};
-            const media = isVideo ? { video: { url: file }, caption: filename } : { audio: { url: file }, ptt: false };
+            const media = asDocument ? { document: { url: file }, caption: filename }
+              : isVideo ? { video: { url: file }, caption: filename } : { audio: { url: file }, ptt: false };
             await socket.sendMessage(message.from, { ...media, mimetype, fileName: filename },
-              { ...quoted, mediaUploadTimeoutMs: 60_000 });
+              { ...quoted, mediaUploadTimeoutMs: asDocument ? 1_200_000 : 60_000 });
             return;
           }
           const media = new MessageMedia(mimetype, (await readFile(file)).toString("base64"), filename);
           await message.reply(media, undefined, isVideo ? { caption: filename } : { sendAudioAsVoice: false });
         };
-        if (isVideo) await withYoutubeVideo(url, deliver);
+        if (isVideo) await withYoutubeVideo(url, deliver, { allowDocument: Boolean(socket?.sendMessage) });
         else await downloadWithRetry(url, format, deliver);
       } catch (error) {
         const detail = error.message || "";
