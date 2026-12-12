@@ -1,11 +1,13 @@
 import { fetchMedia, fetchPublic, publicUrl } from "./publicMedia.js";
 import { readHttpText } from "./readHttpText.js";
+import { gimmeclipHost, resolveGimmeclip } from "./gimmeclip.js";
 
 const provider = "https://www.socialdownloader.space";
 const providerHost = host => host === "www.socialdownloader.space" || host === "socialdownloader.space";
 const facebookHost = host => host === "fb.watch" || /^(?:(?:www|m|web|video)\.)?facebook\.com$/.test(host);
 const cdnHost = host => /(?:^|\.)fbcdn\.net$/.test(host);
 const mediaHost = host => cdnHost(host) || providerHost(host);
+const maxFacebookBytes = 30 * 1024 * 1024;
 
 export function parseFacebookLink(input) {
   const url = publicUrl(input, facebookHost);
@@ -66,5 +68,14 @@ export async function downloadFacebookVideo(link, onVideoFound) {
       if (file?.mime === "video/mp4" && file.bytes.toString("ascii", 4, 8) === "ftyp") return file.bytes;
     }
   }
-  throw new Error("No pude obtener el MP4. Probá con otro video o reel público de Facebook.");
+  const exported = await resolveGimmeclip(link.href, AbortSignal.timeout(120_000)).catch(() => null);
+  if (exported?.size > maxFacebookBytes) {
+    throw new Error("El MP4 de Facebook supera el límite de 30 MiB de este comando.");
+  }
+  if (exported) {
+    onVideoFound();
+    const file = await fetchMedia(exported.file, gimmeclipHost, maxFacebookBytes).catch(() => null);
+    if (file?.mime === "video/mp4" && file.bytes.toString("ascii", 4, 8) === "ftyp") return file.bytes;
+  }
+  throw new Error("Los proveedores no pudieron obtener el MP4 de este video de Facebook.");
 }

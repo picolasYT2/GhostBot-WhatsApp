@@ -11,14 +11,13 @@ import { ffprobe, transcode } from "./ffmpeg.js";
 import { getVideoId, MAX_VIDEO_SIZE } from "./fare.js";
 import { fetchPublic, publicUrl } from "./publicMedia.js";
 import { readHttpText } from "./readHttpText.js";
+import { gimmeclipHost, resolveGimmeclip } from "./gimmeclip.js";
 
 const primary = "https://ytdownloader.tech";
 const vidssave = "https://api.vidssave.com/api/contentsite_api/media/parse";
-const gimmeclip = "https://gimmeclip.com";
 const primaryHost = host => host === "ytdownloader.tech" || host === "www.ytdownloader.tech";
 const vidssaveHost = host => host === "vidssave.com" || host.endsWith(".vidssave.com");
 const backupMediaHost = host => vidssaveHost(host) || host.endsWith(".googlevideo.com");
-const gimmeclipHost = host => host === "gimmeclip.com" || host.endsWith(".gimmeclip.com");
 const probe = promisify(execFile);
 const bytesPerMiB = 1024 * 1024;
 const maxDocumentBytes = 2_000_000_000;
@@ -85,27 +84,10 @@ async function resolveBackup(source, signal) {
   return { file, title: info.data.title, allowedHost: backupMediaHost };
 }
 
-async function resolveGimmeclip(source, signal, limit) {
-  const endpoint = gimmeclip + "/api/v0/exports";
-  const { id } = await requestJson(endpoint, {
-    method: "POST", signal, headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url: source, quality: "360", format: "mp4" })
-  });
-  if (typeof id !== "string" || !/^[a-f0-9]{33}$/i.test(id)) {
-    throw new Error("GimmeClip no devolvió una exportación válida.");
-  }
-  const job = `${endpoint}/${id}`;
-  while (true) {
-    const result = await requestJson(job, { signal });
-    if (result.state === "done") {
-      if (result.type !== "video/mp4") throw new Error("GimmeClip no exportó un MP4.");
-      if (Number(result.size) > limit) throw new YoutubeVideoSizeError(Number(result.size), limit);
-      const title = typeof result.name === "string" ? result.name.replace(/\.mp4$/i, "") : "YouTube";
-      return { file: new URL(job + "/file"), title, allowedHost: gimmeclipHost };
-    }
-    if (result.state === "error" || result.state === "cancelled") throw new Error("GimmeClip no pudo completar la exportación.");
-    await delay(3_000, undefined, { signal });
-  }
+async function resolveExport(source, signal, limit) {
+  const result = await resolveGimmeclip(source, signal);
+  if (result.size > limit) throw new YoutubeVideoSizeError(result.size, limit);
+  return { ...result, allowedHost: gimmeclipHost };
 }
 
 async function downloadVideo(media, output, signal, limit) {
@@ -163,7 +145,7 @@ export async function withYoutubeVideo(source, useFile, { allowDocument = false 
     let prepared;
     let sizeError;
     for (const [provider, timeout] of [
-      [resolvePrimary, 55_000], [resolveBackup, 55_000], [resolveGimmeclip, 1_200_000]
+      [resolvePrimary, 55_000], [resolveBackup, 55_000], [resolveExport, 1_200_000]
     ]) {
       try {
         const media = await provider(video, AbortSignal.timeout(timeout), limit);
