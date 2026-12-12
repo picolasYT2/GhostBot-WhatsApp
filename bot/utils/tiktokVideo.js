@@ -1,10 +1,15 @@
+import { writeFile } from 'node:fs/promises';
+import { gimmeclipHost } from './gimmeclip.js';
+import { fetchPublic, publicUrl } from './publicMedia.js';
 import { readHttpText } from './readHttpText.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const provider = new URL('https://www.tikwm.com/api/');
 const headers = { 'User-Agent': 'Mozilla/5.0' };
 const tiktokHosts = new Set(['tiktok.com', 'www.tiktok.com', 'm.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com']);
-const mediaHosts = ['tikwm.com', 'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokv.com', 'muscdn.com'];
+const mediaHosts = ['tikwm.com', 'tiktok.com', 'tiktokcdn.com', 'tiktokcdn-us.com',
+  'tiktokcdn-eu.com', 'tiktokv.com', 'tiktokv.us', 'tiktokv.eu', 'muscdn.com', 'byteoversea.com'];
+const mediaHost = hostname => mediaHosts.some(host => hostname === host || hostname.endsWith('.' + host));
 const videoPath = /^\/@[\w.-]+\/video\/\d+\/?$/;
 const providerInterval = 1100;
 let providerQueue = Promise.resolve();
@@ -80,12 +85,12 @@ async function searchTikWM(query) {
   const matches = new Map();
   for (const item of result.data.videos) {
     const author = item?.author?.unique_id;
-    const id = item?.video_id;
+    const id = String(item?.video_id || item?.id || '');
     if (!/^[\w.-]+$/.test(author || '') || !/^\d+$/.test(id || '') || matches.has(id)) continue;
     const link = new URL(`https://www.tiktok.com/@${author}/video/${id}`);
     const video = parseVideo(item);
     matches.set(id, { link, video: video.urls.length ? video : null });
-    if (matches.size === 3) break;
+    if (matches.size === 5) break;
   }
   return [...matches.values()];
 }
@@ -101,108 +106,151 @@ async function searchBrave(query) {
     const pathname = candidate.pathname.replace(/\/$/, '');
     const id = pathname.split('/').at(-1);
     matches.set(id, { link: new URL(`https://www.tiktok.com${pathname}`), video: null });
-    if (matches.size === 3) break;
+    if (matches.size === 5) break;
   }
   return [...matches.values()];
 }
 
-async function searchVideos(query) {
-  let emptyResult = false;
+export async function* searchTikTokVideos(query) {
+  const seen = new Set();
+  let searched = false;
   for (const search of [searchTikWM, searchBrave]) {
+    const key = search.name + ':' + query.toLowerCase();
+    if (!pendingSearches.has(key)) {
+      pendingSearches.set(key, search(query).finally(() => pendingSearches.delete(key)));
+    }
+    let matches;
     try {
-      const matches = await search(query);
-      if (matches.length) return matches;
-      emptyResult = true;
+      matches = await pendingSearches.get(key);
+      searched = true;
     } catch (error) {
-      console.warn('Búsqueda de TikTok:', error.message);
+      console.warn('[tiktok search]', search.name, error.message);
+      continue;
+    }
+    for (const match of matches) {
+      const id = match.link.pathname.split('/').at(-1);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      yield match;
     }
   }
-  throw new Error(emptyResult
-    ? 'No encontré videos de TikTok con esa búsqueda. Probá con otras palabras.'
-    : 'Los buscadores de TikTok no están disponibles por ahora. Podés mandar un enlace directo.');
+  if (!seen.size) {
+    throw new Error(searched
+      ? 'No encontré videos públicos de TikTok para esa búsqueda.'
+      : 'La búsqueda de TikTok no está disponible en este momento.');
+  }
 }
 
-export function searchTikTokVideos(query) {
-  const key = query.toLowerCase();
-  if (!pendingSearches.has(key)) {
-    pendingSearches.set(key, searchVideos(query).finally(() => pendingSearches.delete(key)));
-  }
-  return pendingSearches.get(key);
-}
-
-function mediaUrl(input, base) {
-  const url = new URL(input, base);
-  if (!secureUrl(url) || !mediaHosts.some(host => url.hostname === host || url.hostname.endsWith('.'+host))) {
-    throw new Error('TikTok devolvió una dirección de descarga desconocida.');
-  }
-  return url;
+function videoUrls(candidates, base) {
+  return [...new Set(candidates.filter(value => typeof value === 'string' && value.trim()))]
+    .map(candidate => publicUrl(candidate, mediaHost, base)).filter(Boolean);
 }
 
 function parseVideo(data) {
-  const candidates = [data?.play, data?.wmplay, data?.hdplay];
-  const urls = [...new Set(candidates.filter(Boolean))].flatMap(candidate => {
-    try { return [mediaUrl(candidate, provider)]; }
-    catch { return []; }
-  });
+  const urls = videoUrls([data?.play, data?.wmplay, data?.hdplay], provider);
   return { urls, title: data?.title || '', duration: Number(data?.duration) || 0 };
 }
 
 export async function resolveTikTokVideo(link) {
   const request = new URL(provider);
   request.searchParams.set('url', link.href);
-  const result = await requestTikWM(request).catch(() => {
-    throw new Error('El proveedor de TikTok no pudo preparar la descarga. Probá de nuevo en un rato.');
-  });
+  const result = await requestTikWM(request);
   const video = parseVideo(result.data);
-  if (!video.urls.length) throw new Error('No pude obtener un video de ese enlace. Probá con un video público de TikTok.');
+  if (!video.urls.length) throw new Error('TikWM no devolvió un MP4 para ese video.');
   return video;
 }
 
-async function downloadFrom(url, limit, signal) {
-  const tooLarge = () => new Error(`El video de TikTok supera los ${limit / (1024 * 1024)} MB.`);
-  for (let count = 0; count <= 3; count++) {
-    const response = await fetch(url, { headers, redirect: 'manual', signal });
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.get('location');
-      await response.body?.cancel().catch(() => {});
-      if (!location) break;
-      url = mediaUrl(location, url);
-      continue;
-    }
-    if (response.status !== 200 || !response.body) {
-      await response.body?.cancel().catch(() => {});
-      throw new Error('No se pudo descargar ese video de TikTok.');
-    }
-    if (Number(response.headers.get('content-length')) > limit) {
-      await response.body.cancel().catch(() => {});
-      throw tooLarge();
-    }
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of response.body) {
-      size += chunk.byteLength;
-      if (size > limit) throw tooLarge();
-      chunks.push(chunk);
-    }
-    const bytes = Buffer.concat(chunks, size);
-    if (bytes.toString('ascii', 4, 8) !== 'ftyp') {
-      throw new Error('TikTok no devolvió un video MP4 válido.');
-    }
-    return bytes;
+export async function resolveTikTokWebVideo(link) {
+  const { response, url } = await fetchPublic(link, host => tiktokHosts.has(host), {
+    headers: { ...headers, Accept: 'text/html' }, signal: AbortSignal.timeout(12_000)
+  });
+  if (response.status !== 200 || !videoPath.test(url.pathname)) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('TikTok no devolvió una página de video.');
   }
-  throw new Error('TikTok devolvió demasiadas redirecciones.');
+  const html = await readHttpText(response, 4 * 1024 * 1024);
+  const hydration = html.match(/<script\b[^>]*\bid=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>([\s\S]*?)<\/script>/i);
+  const data = hydration && JSON.parse(hydration[1]);
+  const detail = data?.__DEFAULT_SCOPE__?.['webapp.video-detail'];
+  const item = detail?.itemInfo?.itemStruct;
+  const id = url.pathname.split('/').filter(Boolean).at(-1);
+  if (!item?.video || String(item.id) !== id) throw new Error('TikTok no devolvió datos del video solicitado.');
+
+  const video = item.video;
+  const encodes = Array.isArray(video.bitrateInfo) ? video.bitrateInfo
+    .filter(format => !/265|hevc|bytevc/i.test(format?.CodecType || format?.GearName || ''))
+    .sort((a, b) => Number(a.Bitrate) - Number(b.Bitrate)) : [];
+  const variants = encodes.slice(0, 3).flatMap(format => format.PlayAddr?.UrlList || []);
+  const urls = videoUrls([video.downloadAddr, video.playAddr, ...variants], url).slice(0, 8);
+  if (!urls.length) throw new Error('TikTok no publicó una dirección de descarga.');
+  return { urls, title: item.desc || '', duration: Number(video.duration) || 0 };
 }
 
-export async function downloadTikTokVideo(video, limit) {
-  const signal = AbortSignal.timeout(40_000);
-  let lastError;
-  for (const url of video.urls) {
-    try {
-      return await downloadFrom(url, limit, signal);
-    } catch (error) {
-      signal.throwIfAborted();
-      lastError = error;
+export class TikTokSizeError extends Error {
+  constructor(limit) {
+    super(`El video supera el límite de ${limit === 2_000_000_000 ? '2 GB' : limit / (1024 * 1024) + ' MiB'}.`);
+  }
+}
+
+async function* mp4Chunks(body, limit, announcedSize) {
+  let size = 0;
+  let header = Buffer.alloc(0);
+  for await (const chunk of body) {
+    size += chunk.byteLength;
+    if (size > limit) throw new TikTokSizeError(limit);
+    if (header.length < 8) {
+      const needed = 8 - header.length;
+      header = Buffer.concat([header, chunk.subarray(0, needed)]);
+      if (header.length < 8) continue;
+      if (header.toString('ascii', 4) !== 'ftyp') throw new Error('La descarga no devolvió un MP4.');
+      yield header;
+      yield chunk.subarray(needed);
+    } else {
+      yield chunk;
     }
   }
-  throw lastError;
+  if (size < 16 || (announcedSize > 0 && size !== announcedSize)) {
+    throw new Error('El MP4 recibido está incompleto.');
+  }
+}
+
+async function downloadFrom(url, limit, signal, file) {
+  const allowedHost = gimmeclipHost(url.hostname) ? gimmeclipHost : mediaHost;
+  const { response } = await fetchPublic(url, allowedHost, {
+    headers: { ...headers, Referer: 'https://www.tiktok.com/', 'Accept-Encoding': 'identity' }, signal
+  });
+  if (response.status !== 200 || !response.body) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`El servidor de video respondió con HTTP ${response.status}.`);
+  }
+  const announcedSize = response.headers.get('content-encoding') ? 0 : Number(response.headers.get('content-length'));
+  if (announcedSize > limit) {
+    await response.body.cancel().catch(() => {});
+    throw new TikTokSizeError(limit);
+  }
+  const chunks = mp4Chunks(response.body, limit, announcedSize);
+  if (file) return writeFile(file, chunks, { signal });
+  const bytes = [];
+  for await (const chunk of chunks) bytes.push(chunk);
+  return Buffer.concat(bytes);
+}
+
+export async function downloadTikTokVideo(video, limit, { file, attempted = new Set() } = {}) {
+  const budget = AbortSignal.timeout(file ? 120_000 : 40_000);
+  let lastError;
+  let sizeError;
+  for (const url of video.urls) {
+    if (budget.aborted) break;
+    if (attempted.has(url.href)) continue;
+    attempted.add(url.href);
+    try {
+      const timeout = file && limit > 30 * 1024 * 1024 ? 90_000 : 25_000;
+      const signal = AbortSignal.any([budget, AbortSignal.timeout(timeout)]);
+      return await downloadFrom(url, limit, signal, file);
+    } catch (error) {
+      lastError = error;
+      if (error instanceof TikTokSizeError) sizeError ??= error;
+    }
+  }
+  throw sizeError || lastError || new Error('No quedaron direcciones de descarga para ese video.');
 }

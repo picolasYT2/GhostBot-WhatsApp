@@ -92,7 +92,7 @@ Desde la versión 0.7.4, `.code` espera el primer QR de Baileys y después solic
 
 `.mp4` es un alias de `.ytmp4`. Las descargas de YouTube muestran una ficha con título, canal, duración, vistas, publicación y enlace. El bot procesa dos descargas en paralelo y deja los pedidos adicionales en cola.
 
-`.tiktok música para despedida de promoción 26` busca videos públicos de TikTok y envía el primer resultado que logra descargar. También acepta enlaces directos. `.fb <enlace>` descarga videos y reels públicos de Facebook. Ambos comandos editan el mismo mensaje para indicar el estado de la descarga.
+`.tiktok música para despedida de promoción 26` busca videos públicos de TikTok y envía el primer resultado que logra descargar. También acepta enlaces directos. Si el MP4 supera 30 MiB, se envía como documento de hasta 2 GB cuando el bot está conectado por Baileys. `.fb <enlace>` descarga videos y reels públicos de Facebook. Ambos comandos editan el mismo mensaje para indicar el estado de la descarga.
 
 `.manga <título>` busca en MangaDex. `.manga caps <enlace o ID del manga> [idioma] [página]` muestra los capítulos, con las dos variantes de español por defecto. Podés indicar `en` para inglés, `es` para español, `es-la` para latino o `auto` para las dos variantes. `.manga descargar <enlace o ID del capítulo>` envía un ZIP con las páginas en orden y los créditos de MangaDex y la traducción. El límite por capítulo es de 24 MB.
 
