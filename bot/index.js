@@ -22,7 +22,7 @@ import {
 import { startWebServer } from "./utils/webServer.js";
 import { getCommandPrefix } from "./utils/commandPrefix.js";
 import { startAndroidDashboard } from "./utils/androidDashboard.js";
-import { restoreAndroidSubbots } from "./utils/subbotManager.js";
+import { flushSubbotCredentials, restoreAndroidSubbots } from "./utils/subbotManager.js";
 import { publishAndroid } from "./utils/androidStatus.js";
 import { patchBotState } from "./utils/appState.js";
 
@@ -206,7 +206,7 @@ async function startBaileysBot() {
       await handleCommand(message, currentClient, shared);
     },
     onConnect: () => {
-      updater?.setConnection(shared.flushCredentials);
+      updater?.setConnection(() => Promise.all([shared.flushCredentials(), flushSubbotCredentials()]));
       reconnectDelay = 2000;
       restoreAndroidSubbots({ client, config, MessageMedia: shared.MessageMedia, cacheDir: CACHE_DIR })
         .catch((error) => logError("No se pudieron restaurar las sesiones guardadas.", error));

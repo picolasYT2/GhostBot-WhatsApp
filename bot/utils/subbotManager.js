@@ -3,7 +3,7 @@ import { trackCommand } from "./androidStats.js";
 import fs from "node:fs";
 import path from "node:path";
 import { Boom } from "@hapi/boom";
-import { DisconnectReason } from "@whiskeysockets/baileys";
+import { DisconnectReason, useMultiFileAuthState } from "@whiskeysockets/baileys";
 import { bindBaileysEvents, createBaileysSessionRuntime } from "./baileysCompat.js";
 import { patchSubbotState } from "./appState.js";
 import { logInfo, logWarn } from "./logger.js";
@@ -213,7 +213,7 @@ function attachSubbotLifecycle({ sock, runtime, entry, mainClient, ownerChat, no
           if (entry.revocation === revocation) entry.revocation = null;
         }
         if (entry.sock !== sock || entry.shuttingDown || subbotStore.get(entry.phone) !== entry) return;
-        touchEntry(entry, { client: null, sock: null, status: "disconnected", pairingCode: "", error });
+        touchEntry(entry, { client: null, sock: null, flushCredentials: null, status: "disconnected", pairingCode: "", error });
         if (notifyOwner) {
           await notify(mainClient, ownerChat, `${error}\nPedí un código nuevo con ${prefix}code +${entry.phone}.`);
         }
@@ -303,6 +303,7 @@ async function bootSubbotRuntime({
     client,
     sock,
     authPath: sessionDir,
+    flushCredentials: runtime.flushCredentials,
     status: runtime.isRegistered ? "registered" : "starting",
     pairingCode: "",
     error: ""
@@ -439,6 +440,7 @@ export async function stopSubbot(phone, { authRoot } = {}) {
     clearTimeout(entry.reconnectTimer);
     await entry.revocation?.catch(() => {});
     await destroyClient(entry.client);
+    await entry.flushCredentials?.().catch(() => {});
   }
 
   try {
@@ -596,6 +598,10 @@ export async function startSubbot({
   }
 }
 
+export async function flushSubbotCredentials() {
+  await Promise.all([...subbotStore.values()].map(entry => entry.flushCredentials?.()));
+}
+
 export async function restoreAndroidSubbots({ client, config, MessageMedia, cacheDir }) {
   if (!process.env.GHOST_ANDROID_STATE) return;
   const root = path.resolve(config.authPath || "./data/auth");
@@ -612,10 +618,9 @@ export async function restoreAndroidSubbots({ client, config, MessageMedia, cach
       }
       continue;
     }
-    const file = path.join(root, directory.name, "creds.json");
-    if (!fs.existsSync(file)) continue;
     try {
-      const credentials = JSON.parse(fs.readFileSync(file, "utf8"));
+      // Use the same reader as the socket, including recovery from creds.json.bak.
+      const { state: { creds: credentials } } = await useMultiFileAuthState(path.join(root, directory.name));
       if (!credentials.registered || credentials.ghostSubbotRevoked) continue;
       await startSubbot({ phone, mainClient: client, config, MessageMedia, fs, path, cacheDir, notifyOwner: false });
     } catch (error) {
