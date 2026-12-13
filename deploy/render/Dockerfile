@@ -1,6 +1,6 @@
 FROM node:24-bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates ffmpeg libwebp-tools python3-venv \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg webp python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/yt-dlp \
     && /opt/yt-dlp/bin/pip install --no-cache-dir 'yt-dlp[default]==2026.12.12'
