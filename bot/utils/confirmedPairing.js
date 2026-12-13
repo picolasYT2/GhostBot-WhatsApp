@@ -8,11 +8,18 @@ import {
 const retryDelay = 2500;
 const retryableStatuses = new Set([500, 502, 503, 504]);
 
+export function formatPairingWait(retryAt) {
+  const seconds = Math.max(1, Math.ceil((retryAt - Date.now()) / 1000));
+  if (seconds < 60) return `${seconds} ${seconds === 1 ? "segundo" : "segundos"}`;
+  const minutes = Math.ceil(seconds / 60);
+  return `${minutes} ${minutes === 1 ? "minuto" : "minutos"}`;
+}
+
 export class PairingRateLimitError extends Error {
-  constructor(retryAt) {
-    const minutes = Math.max(1, Math.ceil((retryAt - Date.now()) / 60_000));
-    super(`WhatsApp pausó la generación de códigos. Volvé a intentar en ${minutes} ${minutes === 1 ? "minuto" : "minutos"}.`);
+  constructor(retryAt, { cooldown = false } = {}) {
+    super(`WhatsApp pausó la generación de códigos. Podés volver a pedirlo en ${formatPairingWait(retryAt)}.`);
     this.retryAt = retryAt;
+    this.cooldown = cooldown;
   }
 }
 
@@ -26,10 +33,14 @@ export async function requestConfirmedPairingCode(sock, phone, browser) {
       const iqStatus = Number(error?.data?.code ?? error?.data);
       const status = (iqStatus >= 400 && iqStatus < 600) ? iqStatus : Number(error?.output?.statusCode);
       if (status === 429) {
-        const hint = error?.output?.headers?.["retry-after"] ?? error?.data?.["retry-after"];
-        const seconds = Number(hint);
-        const wait = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : Date.parse(hint) - Date.now();
-        throw new PairingRateLimitError(Date.now() + (wait > 0 ? wait : 120_000));
+        const headers = error?.output?.headers;
+        const hint = headers?.get?.("retry-after") ?? headers?.["retry-after"] ??
+          headers?.["Retry-After"] ?? error?.data?.["retry-after"];
+        const now = Date.now();
+        const retryAt = /^\d+$/.test(String(hint).trim())
+          ? now + Number(hint) * 1000 : Date.parse(hint);
+        throw new PairingRateLimitError(Number.isSafeInteger(retryAt) && retryAt > now
+          ? retryAt : now + 120_000);
       }
       if (retryableStatuses.has(iqStatus)) {
         if (attempt === 0 && sock.ws.isOpen && !sock.authState.creds.account &&

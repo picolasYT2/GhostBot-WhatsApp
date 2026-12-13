@@ -2,11 +2,11 @@ import QRCode from "qrcode";
 import { isJidGroup } from "@whiskeysockets/baileys";
 import { senderIds } from "../utils/chatFeatures.js";
 import { startSubbot, stopSubbot } from "../utils/subbotManager.js";
-import { PairingRateLimitError } from "../utils/confirmedPairing.js";
+import { formatPairingWait, PairingRateLimitError } from "../utils/confirmedPairing.js";
 import { isPrivatePairingChat, normalizePairingPhone, senderPairingPhone } from "../utils/pairingPhone.js";
 
 const pendingCodes = new Map();
-const retryBackoff = [4 * 60_000, 8 * 60_000];
+const maxAutoRetryWait = 5 * 60_000;
 
 async function sendPairing(result, { message, sock, qr }) {
   if (result.alreadyLinked || result.pairingCode === "YA_VINCULADO") {
@@ -36,41 +36,43 @@ async function sendPairing(result, { message, sock, qr }) {
   }
 }
 
-function scheduleCodeRetry(error, request, { message, sock }) {
+function scheduleCodeRetry(error, request, context) {
   if (pendingCodes.has(request.phone)) return false;
-  const pending = { ownerChat: message.from, timer: null, retryAt: error.retryAt, attempts: 0 };
-  const arm = () => {
-    const remaining = Math.max(0, pending.retryAt - Date.now());
-    pending.timer = setTimeout(run, Math.min(remaining, 2 ** 31 - 1)).unref();
-  };
-  const run = async () => {
-    if (pendingCodes.get(request.phone) !== pending) return;
-    if (pending.retryAt > Date.now()) {
-      arm();
-      return;
-    }
-    pending.timer = null;
-    try {
-      if (sock?.ws?.isOpen === false) return;
-      await sendPairing(await startSubbot(request), { message, sock, qr: false });
-    } catch (cause) {
-      const backoff = retryBackoff[pending.attempts];
-      if (cause instanceof PairingRateLimitError && backoff) {
-        pending.attempts++;
-        pending.retryAt = Math.max(cause.retryAt, Date.now() + backoff);
-        arm();
+  const pending = {
+    ownerChat: request.ownerChat,
+    retryAt: error.retryAt,
+    context,
+    running: false,
+    timer: null,
+    async run() {
+      if (pendingCodes.get(request.phone) !== pending || pending.running) return;
+      clearTimeout(pending.timer);
+      if (Date.now() < pending.retryAt) {
+        pending.timer = setTimeout(pending.run, pending.retryAt - Date.now()).unref();
         return;
       }
-      const text = cause instanceof PairingRateLimitError
-        ? "WhatsApp sigue limitando los códigos para este número. La solicitud terminó sin generar un código."
-        : `No pude completar el vínculo. ${cause.message}`;
-      await message.reply(text).catch(() => {});
-    } finally {
-      if (!pending.timer && pendingCodes.get(request.phone) === pending) pendingCodes.delete(request.phone);
+
+      pending.running = true;
+      try {
+        if (pending.context.sock?.ws?.isOpen === false) return;
+        const result = await startSubbot({ ...request, mainClient: pending.context.client });
+        if (pendingCodes.get(request.phone) === pending) {
+          await sendPairing(result, { ...pending.context, qr: false });
+        }
+      } catch (cause) {
+        if (pendingCodes.get(request.phone) === pending) {
+          const text = cause instanceof PairingRateLimitError
+            ? `${cause.message} Terminó el reintento automático.`
+            : `No pude completar el vínculo. ${cause.message}`;
+          await pending.context.message.reply(text).catch(() => {});
+        }
+      } finally {
+        if (pendingCodes.get(request.phone) === pending) pendingCodes.delete(request.phone);
+      }
     }
   };
   pendingCodes.set(request.phone, pending);
-  arm();
+  pending.timer = setTimeout(pending.run, Math.max(0, pending.retryAt - Date.now())).unref();
   return true;
 }
 
@@ -126,7 +128,7 @@ export default {
           return message.reply("Podés apagar el subbot de tu propia cuenta.");
         }
         const pending = pendingCodes.get(phone);
-        if (pending?.timer && (message.fromMe || pending.ownerChat === message.from)) {
+        if (pending && (message.fromMe || pending.ownerChat === message.from)) {
           clearTimeout(pending.timer);
           pendingCodes.delete(phone);
           return message.reply("Cancelé la solicitud de código.");
@@ -137,9 +139,11 @@ export default {
 
       const pending = !qr && pendingCodes.get(phone);
       if (pending) {
-        return message.reply(pending.ownerChat === message.from
-          ? "Tu solicitud ya está en espera. Si WhatsApp habilita el código, te lo mando por acá."
-          : "Ya hay una solicitud en curso para ese número.");
+        if (pending.ownerChat !== message.from) return message.reply("Ya hay una solicitud en curso para ese número.");
+        pending.context = { client, message, sock };
+        if (pending.running) return message.reply("Estoy solicitando tu código a WhatsApp.");
+        if (Date.now() >= pending.retryAt) return pending.run();
+        return message.reply(`WhatsApp pausó tu solicitud. Voy a reintentar en ${formatPairingWait(pending.retryAt)}.`);
       }
       const notice = message.reply(qr ? "Preparando el QR…" :
         "Solicitando el código a WhatsApp. Podés abrir Dispositivos vinculados → Vincular un dispositivo → Vincular con el número de teléfono.")
@@ -154,10 +158,11 @@ export default {
         return await sendPairing(result, { message, sock, qr });
       } catch (error) {
         if (qr || !(error instanceof PairingRateLimitError)) throw error;
-        const queued = scheduleCodeRetry(error, request, { message, sock });
         await notice;
+        if (error.cooldown || error.retryAt - Date.now() > maxAutoRetryWait) return message.reply(error.message);
+        const queued = scheduleCodeRetry(error, request, { client, message, sock });
         return message.reply(queued
-          ? "Dejé tu solicitud en espera. Voy a reintentar y te mando el código por acá si WhatsApp lo habilita."
+          ? `WhatsApp pausó la generación de códigos. Voy a reintentar una vez en ${formatPairingWait(error.retryAt)} y te lo mando por acá si sale.`
           : "Ya hay una solicitud en curso para ese número.");
       }
     } catch (error) {

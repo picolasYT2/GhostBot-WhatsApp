@@ -502,7 +502,7 @@ export async function startSubbot({
   }
 
   if (pairingMode === "code" && existing?.codeRetryAt > Date.now()) {
-    throw new PairingRateLimitError(existing.codeRetryAt);
+    throw new PairingRateLimitError(existing.codeRetryAt, { cooldown: true });
   }
 
   const entry = createEntry(normalizedPhone);
@@ -587,7 +587,7 @@ export async function startSubbot({
     };
   } catch (error) {
     const message = String(error?.message || "No se pudo generar el codigo.");
-    if (error instanceof PairingRateLimitError) entry.codeRetryAt = error.retryAt;
+    if (error instanceof PairingRateLimitError) entry.codeRetryAt = Math.max(entry.codeRetryAt || 0, error.retryAt);
     if (subbotStore.get(normalizedPhone) === entry && entry.sock === runtime.sock && !entry.shuttingDown &&
         entry.status !== "registered" && entry.status !== "ready") {
       touchEntry(entry, { client: null, sock: null, status: "error", error: message });
