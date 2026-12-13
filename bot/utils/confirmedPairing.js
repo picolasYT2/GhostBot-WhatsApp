@@ -23,12 +23,21 @@ export class PairingRateLimitError extends Error {
   }
 }
 
+function rateLimit(hint) {
+  const now = Date.now();
+  const retryAt = /^\d+$/.test(String(hint).trim())
+    ? now + Number(hint) * 1000 : Date.parse(hint);
+  return new PairingRateLimitError(Number.isSafeInteger(retryAt) && retryAt > now
+    ? retryAt : now + 120_000);
+}
+
 export async function requestConfirmedPairingCode(sock, phone, browser) {
   for (let attempt = 0; ; attempt++) {
     try {
       await sock.waitForSocketOpen();
       return await requestCode(sock, phone, browser);
     } catch (error) {
+      if (error instanceof PairingRateLimitError) throw error;
       // Baileys puts an IQ error's real status in data, while Boom defaults to 500.
       const iqStatus = Number(error?.data?.code ?? error?.data);
       const status = (iqStatus >= 400 && iqStatus < 600) ? iqStatus : Number(error?.output?.statusCode);
@@ -36,11 +45,7 @@ export async function requestConfirmedPairingCode(sock, phone, browser) {
         const headers = error?.output?.headers;
         const hint = headers?.get?.("retry-after") ?? headers?.["retry-after"] ??
           headers?.["Retry-After"] ?? error?.data?.["retry-after"];
-        const now = Date.now();
-        const retryAt = /^\d+$/.test(String(hint).trim())
-          ? now + Number(hint) * 1000 : Date.parse(hint);
-        throw new PairingRateLimitError(Number.isSafeInteger(retryAt) && retryAt > now
-          ? retryAt : now + 120_000);
+        throw rateLimit(hint);
       }
       if (retryableStatuses.has(iqStatus)) {
         if (attempt === 0 && sock.ws.isOpen && !sock.authState.creds.account &&
@@ -71,10 +76,20 @@ async function requestCode(sock, phone, browser) {
   // The receive handler needs these in memory even if the approval arrives quickly.
   creds.pairingCode = code;
   creds.me = { id: jid, name: "~" };
+  // Baileys reduces IQ errors to a numeric code. Keep only this request's retry hint.
+  const id = sock.generateMessageTag();
+  const event = `TAG:${id}`;
+  let retryAfter;
+  const captureDelay = frame => {
+    const attrs = Array.isArray(frame?.content)
+      ? frame.content.find(child => child?.tag === "error")?.attrs : null;
+    if (Number(attrs?.code) === 429) retryAfter = attrs["retry-after"] ?? frame.attrs?.["retry-after"];
+  };
   try {
+    sock.ws.on(event, captureDelay);
     const result = await sock.query({
       tag: "iq",
-      attrs: { to: S_WHATSAPP_NET, type: "set", xmlns: "md" },
+      attrs: { id, to: S_WHATSAPP_NET, type: "set", xmlns: "md" },
       content: [{
         tag: "link_code_companion_reg",
         attrs: { jid, stage: "companion_hello", should_show_push_notification: "true" },
@@ -95,6 +110,11 @@ async function requestCode(sock, phone, browser) {
     if (!creds.account && !creds.registered && creds.pairingCode === code) {
       Object.assign(creds, { me, pairingCode });
     }
+    if (retryAfter && Number(error?.data) === 429) {
+      throw rateLimit(retryAfter);
+    }
     throw error;
+  } finally {
+    sock.ws.off(event, captureDelay);
   }
 }

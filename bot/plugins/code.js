@@ -1,12 +1,9 @@
 import QRCode from "qrcode";
 import { isJidGroup } from "@whiskeysockets/baileys";
 import { senderIds } from "../utils/chatFeatures.js";
-import { startSubbot, stopSubbot } from "../utils/subbotManager.js";
-import { formatPairingWait, PairingRateLimitError } from "../utils/confirmedPairing.js";
+import { getSubbot, startSubbot, stopSubbot } from "../utils/subbotManager.js";
+import { cancelCode, pendingCode, queueCode } from "../utils/pairingQueue.js";
 import { isPrivatePairingChat, normalizePairingPhone, senderPairingPhone } from "../utils/pairingPhone.js";
-
-const pendingCodes = new Map();
-const maxAutoRetryWait = 5 * 60_000;
 
 async function sendPairing(result, { message, sock, qr }) {
   if (result.alreadyLinked || result.pairingCode === "YA_VINCULADO") {
@@ -34,46 +31,6 @@ async function sendPairing(result, { message, sock, qr }) {
       }, 60_000).unref();
     }
   }
-}
-
-function scheduleCodeRetry(error, request, context) {
-  if (pendingCodes.has(request.phone)) return false;
-  const pending = {
-    ownerChat: request.ownerChat,
-    retryAt: error.retryAt,
-    context,
-    running: false,
-    timer: null,
-    async run() {
-      if (pendingCodes.get(request.phone) !== pending || pending.running) return;
-      clearTimeout(pending.timer);
-      if (Date.now() < pending.retryAt) {
-        pending.timer = setTimeout(pending.run, pending.retryAt - Date.now()).unref();
-        return;
-      }
-
-      pending.running = true;
-      try {
-        if (pending.context.sock?.ws?.isOpen === false) return;
-        const result = await startSubbot({ ...request, mainClient: pending.context.client });
-        if (pendingCodes.get(request.phone) === pending) {
-          await sendPairing(result, { ...pending.context, qr: false });
-        }
-      } catch (cause) {
-        if (pendingCodes.get(request.phone) === pending) {
-          const text = cause instanceof PairingRateLimitError
-            ? `${cause.message} Terminó el reintento automático.`
-            : `No pude completar el vínculo. ${cause.message}`;
-          await pending.context.message.reply(text).catch(() => {});
-        }
-      } finally {
-        if (pendingCodes.get(request.phone) === pending) pendingCodes.delete(request.phone);
-      }
-    }
-  };
-  pendingCodes.set(request.phone, pending);
-  pending.timer = setTimeout(pending.run, Math.max(0, pending.retryAt - Date.now())).unref();
-  return true;
 }
 
 export default {
@@ -124,47 +81,49 @@ export default {
       }
 
       if (stop) {
-        if (!message.fromMe && phone !== sender) {
+        if (!message.fromMe && phone !== sender && pendingCode(phone)?.ownerChat !== message.from) {
           return message.reply("Podés apagar el subbot de tu propia cuenta.");
         }
-        const pending = pendingCodes.get(phone);
+        const pending = pendingCode(phone);
         if (pending && (message.fromMe || pending.ownerChat === message.from)) {
-          clearTimeout(pending.timer);
-          pendingCodes.delete(phone);
+          cancelCode(phone);
           return message.reply("Cancelé la solicitud de código.");
         }
         await stopSubbot(phone);
         return message.reply("Subbot apagado correctamente.");
       }
 
-      const pending = !qr && pendingCodes.get(phone);
+      const pending = pendingCode(phone);
       if (pending) {
         if (pending.ownerChat !== message.from) return message.reply("Ya hay una solicitud en curso para ese número.");
-        pending.context = { client, message, sock };
-        if (pending.running) return message.reply("Estoy solicitando tu código a WhatsApp.");
-        if (Date.now() >= pending.retryAt) return pending.run();
-        return message.reply(`WhatsApp pausó tu solicitud. Voy a reintentar en ${formatPairingWait(pending.retryAt)}.`);
+        if (qr && !pending.running) cancelCode(phone);
+        else {
+          pending.context = { client, message, sock };
+          pending.account = sock?.user?.id;
+          return message.reply("Ya estoy gestionando tu código. Te lo mando en este chat.");
+        }
       }
-      const notice = message.reply(qr ? "Preparando el QR…" :
-        "Solicitando el código a WhatsApp. Podés abrir Dispositivos vinculados → Vincular un dispositivo → Vincular con el número de teléfono.")
-        .catch(() => {});
       const request = {
-        phone, mainClient: client, config, MessageMedia, fs, path, cacheDir,
+        phone, config, MessageMedia, fs, path, cacheDir,
         ownerChat: message.from, notifyOwner: true, pairingMode: qr ? "qr" : "code"
       };
-
-      try {
-        const [result] = await Promise.all([startSubbot(request), notice]);
+      if (qr) {
+        await message.reply("Preparando el QR…").catch(() => {});
+        const result = await startSubbot({ ...request, mainClient: client });
         return await sendPairing(result, { message, sock, qr });
-      } catch (error) {
-        if (qr || !(error instanceof PairingRateLimitError)) throw error;
-        await notice;
-        if (error.cooldown || error.retryAt - Date.now() > maxAutoRetryWait) return message.reply(error.message);
-        const queued = scheduleCodeRetry(error, request, { client, message, sock });
-        return message.reply(queued
-          ? `WhatsApp pausó la generación de códigos. Voy a reintentar una vez en ${formatPairingWait(error.retryAt)} y te lo mando por acá si sale.`
-          : "Ya hay una solicitud en curso para ese número.");
       }
+      const existing = getSubbot(phone);
+      if (existing?.status === "ready" || existing?.status === "registered" ||
+          (existing?.status === "pairing_code_ready" && existing.pairingExpiresAt > Date.now())) {
+        const result = await startSubbot({ ...request, mainClient: client });
+        return await sendPairing(result, { message, sock, qr: false });
+      }
+      queueCode({
+        phone, context: { client, message, sock },
+        start: current => startSubbot({ ...request, mainClient: current.client }),
+        deliver: sendPairing
+      });
+      await message.reply("Estoy preparando tu código. Te lo mando por acá cuando WhatsApp lo confirme.").catch(() => {});
     } catch (error) {
       console.error("Error en code.js:", error);
       return message.reply(`No pude completar el vínculo. ${error.message}`);

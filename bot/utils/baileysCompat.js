@@ -1,3 +1,4 @@
+import { reconnectCodeRequests } from "./pairingQueue.js";
 import { answerBotQuestion } from "./botHelp.js";
 import { getCommandPrefix } from "./commandPrefix.js";
 import { startGroupPromos, stopGroupPromos } from "./groupPromos.js";
@@ -645,6 +646,7 @@ export async function bindBaileysEvents({
     }
 
     if (connection === "open") {
+      reconnectCodeRequests(client);
       timerSession(sock, true);
       try { startGroupPromos(sock); }
       catch (error) { logWarn(`No se pudieron cargar las promociones: ${error.message}`); }
