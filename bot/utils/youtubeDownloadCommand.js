@@ -1,7 +1,8 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getYoutubeTarget, sanitizeFileName } from "./fare.js";
+import { getYoutubeTarget, sanitizeFileName, MAX_AUDIO_SIZE } from "./fare.js";
+import { transcode } from "./ffmpeg.js";
 import { withYtDlpFile } from "./ytDlp.js";
 import { withYoutubeVideo } from "./youtubeVideoProviders.js";
 
@@ -9,6 +10,19 @@ import { withYoutubeVideo } from "./youtubeVideoProviders.js";
 const engine = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const fromUpdate = path.basename(path.dirname(engine)) === ".updates" && /^\d+-[a-f0-9]{64}$/.test(path.basename(engine));
 const providerModule = new URL(fromUpdate ? "../../../utils/ytmp4Site.js" : "./ytmp4Site.js", import.meta.url);
+
+async function withAudioFromVideo(url, title, useFile) {
+  return withYoutubeVideo(url, async media => {
+    const file = path.join(path.dirname(media.file), "audio.mp3");
+    await transcode(["-protocol_whitelist", "file", "-i", media.file, "-map", "0:a:0",
+      "-c:a", "libmp3lame", "-b:a", "128k", file]);
+    const { size } = await stat(file);
+    if (size === 0 || size > MAX_AUDIO_SIZE) {
+      throw new Error("El archivo de audio está vacío o supera el límite de tamaño.");
+    }
+    return useFile({ file, title: title || media.title });
+  }, { allowDocument: true, title });
+}
 
 async function downloadWithRetry(url, format, useFile, title) {
   const { withYoutubeDownload } = await import(providerModule.href);
@@ -29,7 +43,7 @@ async function downloadWithRetry(url, format, useFile, title) {
           }, { title });
         } catch (fallbackError) {
           if (sending) throw fallbackError;
-          throw error;
+          return withAudioFromVideo(url, title, useFile);
         }
       }
       if (attempt === 3 || /límite de tamaño/.test(error.message)) throw error;

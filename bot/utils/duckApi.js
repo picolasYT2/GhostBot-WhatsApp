@@ -39,7 +39,7 @@ const catalogCache = new Map();
 
 async function getModels(base, key, timeout) {
   const cached = catalogCache.get(base);
-  if (cached?.key === key && cached.expires > Date.now()) return cached.catalog;
+  if (cached && cached.key === key && cached.expires > Date.now()) return cached.catalog;
   const response = await fetch(base + "/models", {
     headers: { Accept: "application/json", ...(key ? { Authorization: "Bearer " + key } : {}) },
     signal: AbortSignal.timeout(Math.min(process.env.GHOST_HOSTED === "1" ? 35_000 : 10_000, timeout)),
