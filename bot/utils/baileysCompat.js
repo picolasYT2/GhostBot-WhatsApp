@@ -609,6 +609,7 @@ export async function bindBaileysEvents({
   onReconnect,
   onConnect,
   onDisconnect,
+  onPairingQr,
   showQr = true,
   patchMainState = true,
   botLabel = config.botName || "Ghost-Bot"
@@ -627,6 +628,8 @@ export async function bindBaileysEvents({
       if (process.env.GHOST_ANDROID_STATE && patchMainState) {
         try { await publishQr(qr); }
         catch { publishAndroid('error', { error: 'No se pudo dibujar el QR.' }); }
+      } else if (onPairingQr) {
+        onPairingQr(qr);
       } else {
         logStep("Escanea este QR con WhatsApp.");
         qrcode.generate(qr, { small: true });
@@ -646,6 +649,7 @@ export async function bindBaileysEvents({
     }
 
     if (connection === "open") {
+      onPairingQr?.(null);
       reconnectCodeRequests(client);
       timerSession(sock, true);
       try { startGroupPromos(sock); }
@@ -660,6 +664,7 @@ export async function bindBaileysEvents({
     }
 
     if (connection === "close") {
+      onPairingQr?.(null);
       onDisconnect?.();
       timerSession(sock, false);
       stopGroupPromos(sock);

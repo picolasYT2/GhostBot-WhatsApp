@@ -602,8 +602,8 @@ export async function flushSubbotCredentials() {
   await Promise.all([...subbotStore.values()].map(entry => entry.flushCredentials?.()));
 }
 
-export async function restoreAndroidSubbots({ client, config, MessageMedia, cacheDir }) {
-  if (!process.env.GHOST_ANDROID_STATE) return;
+export async function restoreSavedSubbots({ client, config, MessageMedia, cacheDir }) {
+  if (!process.env.GHOST_ANDROID_STATE && process.env.GHOST_HOSTED !== "1") return;
   const root = path.resolve(config.authPath || "./data/auth");
   const directories = fs.readdirSync(root, { withFileTypes: true });
   for (const directory of directories) {

@@ -1,5 +1,15 @@
 import http from "http";
+import { createHash, timingSafeEqual } from "node:crypto";
+import QRCode from "qrcode";
 import { getAppState } from "./appState.js";
+
+let pairingQr;
+
+export function setPairingQr(qr) {
+  pairingQr = qr;
+}
+
+const hash = value => createHash("sha256").update(value).digest();
 
 function sendJson(res, statusCode, payload) {
   res.writeHead(statusCode, {
@@ -36,7 +46,7 @@ function buildHealth(state) {
   ] };
 }
 
-function renderPage() {
+function renderPage(hosted) {
   return `<!doctype html>
 <html lang="es">
   <head>
@@ -240,6 +250,15 @@ function renderPage() {
         <div class="cards" id="cards"></div>
       </section>
 
+      ${hosted ? `<section class="panel" id="pairing" hidden>
+        <div class="panel-body">
+          <h2>Vinculá WhatsApp</h2>
+          <p>En tu teléfono, abrí Dispositivos vinculados, tocá Vincular un dispositivo y escaneá el QR desde otra pantalla.</p>
+          <img id="pairing-qr" alt="Código QR de WhatsApp" width="256" height="256" hidden>
+          <p id="pairing-wait">Esperando el QR de WhatsApp…</p>
+        </div>
+      </section>` : ""}
+
       <section class="panel">
         <div class="panel-body">
           <div class="details" id="details"></div>
@@ -286,10 +305,28 @@ function renderPage() {
         }
       }
 
+      function refreshPairing(status) {
+        const panel = document.getElementById("pairing");
+        if (!panel) return;
+        const image = document.getElementById("pairing-qr");
+        const wait = document.getElementById("pairing-wait");
+        panel.hidden = status === "ready";
+        if (panel.hidden) {
+          image.removeAttribute("src");
+          image.hidden = true;
+          return;
+        }
+        image.onload = () => { image.hidden = false; wait.hidden = true; };
+        image.onerror = () => { image.hidden = true; wait.hidden = false; };
+        image.src = "/api/pairing/qr?t=" + Date.now();
+      }
+
       async function refreshStatus() {
         const res = await fetch("/api/status");
         const data = await safeJson(res);
         if (!res.ok) throw new Error(data.error || "No se pudo leer el estado.");
+
+        refreshPairing(data.bot.status);
 
         const items = [
           ["Bot", data.bot.botName || "Ghost-Bot"],
@@ -348,34 +385,52 @@ function renderPage() {
       refreshStatus().catch(() => {});
       setInterval(() => {
         refreshStatus().catch(() => {});
-      }, 10000);
+      }, ${hosted ? 4000 : 10000});
     </script>
   </body>
 </html>`;
 }
 
-export function startWebServer({ port, host }) {
-  const server = http.createServer((req, res) => {
-    const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+export function startWebServer({ port, host, password }) {
+  const expected = password && hash("Basic " + Buffer.from("admin:" + password).toString("base64"));
+  const server = http.createServer(async (req, res) => {
+    const pathname = (req.url || "/").split("?", 1)[0];
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
 
-    if (req.method === "GET" && url.pathname === "/") {
-      return sendHtml(res, renderPage());
+    if (req.method === "GET" && pathname === "/health") {
+      const uptime = formatUptime(getAppState().startedAt);
+      return sendJson(res, 200, { ok: true, status: "alive", uptime });
     }
 
-    if (req.method === "GET" && url.pathname === "/health") {
-      return sendJson(res, 200, { ok: true, status: "alive", uptime: formatUptime(getAppState().startedAt) });
+    if (expected && !timingSafeEqual(expected, hash(req.headers.authorization || ""))) {
+      res.setHeader("WWW-Authenticate", 'Basic realm="Ghost Bot", charset="UTF-8"');
+      return sendJson(res, 401, { error: "Ingresá con el usuario admin y la contraseña del panel." });
     }
 
-    if (req.method === "GET" && url.pathname === "/health/ready") {
+    if (expected && req.method === "GET" && pathname === "/api/pairing/qr") {
+      const qr = pairingQr;
+      if (!qr) return sendJson(res, 404, { error: "WhatsApp todavía no ofrece un QR." });
+      const png = await QRCode.toBuffer(qr, { width: 256 }).catch(() => null);
+      if (!png || pairingQr !== qr) return sendJson(res, 404, { error: "El QR cambió. Reintentá." });
+      res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
+      return res.end(png);
+    }
+
+    if (req.method === "GET" && pathname === "/") {
+      return sendHtml(res, renderPage(Boolean(expected)));
+    }
+
+    if (req.method === "GET" && pathname === "/health/ready") {
       const health = buildHealth(getAppState());
       return sendJson(res, health.ok ? 200 : 503, health);
     }
 
-    if (req.method === "GET" && url.pathname === "/api/health") {
+    if (req.method === "GET" && pathname === "/api/health") {
       return sendJson(res, 200, buildHealth(getAppState()));
     }
 
-    if (req.method === "GET" && url.pathname === "/api/status") {
+    if (req.method === "GET" && pathname === "/api/status") {
       const state = getAppState();
       return sendJson(res, 200, { ...state, uptime: formatUptime(state.startedAt), health: buildHealth(state) });
     }

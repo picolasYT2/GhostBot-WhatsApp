@@ -19,10 +19,10 @@ import {
   logSuccess,
   logWarn
 } from "./utils/logger.js";
-import { startWebServer } from "./utils/webServer.js";
+import { startWebServer, setPairingQr } from "./utils/webServer.js";
 import { getCommandPrefix } from "./utils/commandPrefix.js";
 import { startAndroidDashboard } from "./utils/androidDashboard.js";
-import { flushSubbotCredentials, restoreAndroidSubbots } from "./utils/subbotManager.js";
+import { flushSubbotCredentials, restoreSavedSubbots } from "./utils/subbotManager.js";
 import { publishAndroid } from "./utils/androidStatus.js";
 import { patchBotState } from "./utils/appState.js";
 
@@ -30,15 +30,26 @@ const CACHE_DIR = path.resolve("./cache");
 const WEB_PORT = Number.isFinite(config.webPort) ? config.webPort : 3000;
 const WEB_HOST = config.webHost || "0.0.0.0";
 
+const hosted = process.env.GHOST_HOSTED === "1";
+let activeRuntime;
+let webServer;
+let stopping = false;
+
 installPrettyConsole();
 
+if (hosted && (!process.env.GHOST_PANEL_PASSWORD || config.loginMethod.toLowerCase() !== "qr")) {
+  throw new Error("Configurá GHOST_PANEL_PASSWORD y mantené LOGIN_METHOD=qr para el panel de Ghost Bot.");
+}
+
 if (!process.env.GHOST_ANDROID_STATE) try {
-  startWebServer({
+  webServer = startWebServer({
     port: WEB_PORT,
-    host: WEB_HOST
+    host: WEB_HOST,
+    password: hosted ? process.env.GHOST_PANEL_PASSWORD : undefined
   });
   logSuccess(`Web de estado iniciada en http://localhost:${WEB_PORT}`);
 } catch (error) {
+  if (hosted) throw error;
   logError("Error iniciando la web de estado.", error);
 }
 
@@ -176,7 +187,7 @@ let reconnectTimer;
 let reconnectDelay = 2000;
 
 function scheduleReconnect() {
-  if (reconnectTimer) return;
+  if (stopping || reconnectTimer) return;
   const delay = reconnectDelay;
   reconnectDelay = Math.min(delay * 2, 45000);
   reconnectTimer = setTimeout(async () => {
@@ -194,6 +205,7 @@ function scheduleReconnect() {
 async function startBaileysBot() {
   const shared = await buildExecutionContext(await createBaileysRuntime());
   const { sock, client } = shared;
+  activeRuntime = shared;
   const updater = globalThis[Symbol.for("ghost.androidUpdate")];
 
   logStartup(shared, client.commands.size);
@@ -205,10 +217,11 @@ async function startBaileysBot() {
     handleCommand: async (message, currentClient) => {
       await handleCommand(message, currentClient, shared);
     },
+    onPairingQr: hosted ? setPairingQr : undefined,
     onConnect: () => {
       updater?.setConnection(() => Promise.all([shared.flushCredentials(), flushSubbotCredentials()]));
       reconnectDelay = 2000;
-      restoreAndroidSubbots({ client, config, MessageMedia: shared.MessageMedia, cacheDir: CACHE_DIR })
+      restoreSavedSubbots({ client, config, MessageMedia: shared.MessageMedia, cacheDir: CACHE_DIR })
         .catch((error) => logError("No se pudieron restaurar las sesiones guardadas.", error));
     },
     onDisconnect: () => updater?.setConnection(null),
@@ -224,7 +237,27 @@ async function startBot() {
   } catch (error) {
     logError("Error iniciando el bot.", error);
     publishAndroid("error", { error: "No se pudo iniciar Baileys. Revisá la consola." });
+    if (hosted) scheduleReconnect();
   }
+}
+
+if (hosted) {
+  async function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    clearTimeout(reconnectTimer);
+    webServer?.close();
+    activeRuntime?.sock.end(undefined);
+    try {
+      await Promise.all([activeRuntime?.flushCredentials(), flushSubbotCredentials()]);
+    } catch (error) {
+      logError("Error guardando las sesiones.", error);
+      process.exit(1);
+    }
+    process.exit(0);
+  }
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
 }
 
 startAndroidStats();

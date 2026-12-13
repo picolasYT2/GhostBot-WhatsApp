@@ -66,6 +66,10 @@ export default {
       return await message.reply("Solo el owner puede actualizar el bot desde su propia cuenta.");
     }
 
+    if (process.env.GHOST_HOSTED === "1") {
+      return message.reply("Render aplica automáticamente los cambios publicados en la rama render de GitHub.");
+    }
+
     if (process.env.GHOST_ANDROID_STATE) {
       const updater = globalThis[Symbol.for("ghost.androidUpdate")];
       if (!updater) return message.reply("Esta versión del panel comprueba actualizaciones al reiniciar el motor.");

@@ -1,0 +1,10 @@
+*
+!bot/
+!bot/**
+bot/node_modules/
+bot/data/
+bot/cache/
+bot/.env*
+!deploy/
+!deploy/render/
+!deploy/render/Dockerfile

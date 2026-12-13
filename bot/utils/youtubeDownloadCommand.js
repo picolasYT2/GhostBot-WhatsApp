@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getYoutubeTarget, sanitizeFileName } from "./fare.js";
+import { withYtDlpFile } from "./ytDlp.js";
 import { withYoutubeVideo } from "./youtubeVideoProviders.js";
 
 // Signed engine updates reuse the downloader already bundled with Android.
@@ -9,7 +10,7 @@ const engine = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const fromUpdate = path.basename(path.dirname(engine)) === ".updates" && /^\d+-[a-f0-9]{64}$/.test(path.basename(engine));
 const providerModule = new URL(fromUpdate ? "../../../utils/ytmp4Site.js" : "./ytmp4Site.js", import.meta.url);
 
-async function downloadWithRetry(url, format, useFile) {
+async function downloadWithRetry(url, format, useFile, title) {
   const { withYoutubeDownload } = await import(providerModule.href);
   for (let attempt = 1; attempt <= 3; attempt++) {
     let sending = false;
@@ -19,7 +20,19 @@ async function downloadWithRetry(url, format, useFile) {
         return useFile(file);
       });
     } catch (error) {
-      if (sending || attempt === 3 || /límite de tamaño/.test(error.message)) throw error;
+      if (sending) throw error;
+      if (process.env.GHOST_HOSTED === "1") {
+        try {
+          return await withYtDlpFile(url, format, file => {
+            sending = true;
+            return useFile(file);
+          }, { title });
+        } catch (fallbackError) {
+          if (sending) throw fallbackError;
+          throw error;
+        }
+      }
+      if (attempt === 3 || /límite de tamaño/.test(error.message)) throw error;
     }
   }
 }
@@ -70,8 +83,8 @@ export function youtubeDownloadCommand(format, aliases, name = `yt${format}`) {
           const media = new MessageMedia(mimetype, (await readFile(file)).toString("base64"), filename);
           await message.reply(media, undefined, isVideo ? { caption: filename } : { sendAudioAsVoice: false });
         };
-        if (isVideo) await withYoutubeVideo(url, deliver, { allowDocument: Boolean(socket?.sendMessage) });
-        else await downloadWithRetry(url, format, deliver);
+        if (isVideo) await withYoutubeVideo(url, deliver, { allowDocument: Boolean(socket?.sendMessage), title: target.title });
+        else await downloadWithRetry(url, format, deliver, target.title);
       } catch (error) {
         const detail = error.message || "";
         const response = /^(?:YtMP4|YTDownloader|El archivo|No se encontro|No encontré|No pude descargar este video de YouTube)/.test(detail) ? detail

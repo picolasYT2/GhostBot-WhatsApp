@@ -26,9 +26,13 @@ const normalize = value => String(value || "").normalize("NFKC").toLowerCase().r
 
 function findModel(catalog, model) {
   const names = new Set([model.name, ...model.ids].map(normalize));
-  return catalog.find(entry => typeof entry?.id === "string" &&
-    /^[a-zA-Z0-9._:/-]{1,140}$/.test(entry.id) &&
+  const valid = catalog.filter(entry => typeof entry?.id === "string" &&
+    /^[a-zA-Z0-9._:/-]{1,140}$/.test(entry.id));
+  const preferred = valid.find(entry =>
     [entry.id.split("/").at(-1), entry.id, entry.name, entry.display_name].some(name => names.has(normalize(name))));
+  if (preferred || process.env.GHOST_HOSTED !== "1") return preferred;
+  const claude = valid.filter(entry => /^claude/i.test(entry.id.split("/").at(-1)));
+  return claude.find(entry => /haiku/i.test(entry.id)) || claude[0];
 }
 
 const catalogCache = new Map();
@@ -38,7 +42,7 @@ async function getModels(base, key, timeout) {
   if (cached?.key === key && cached.expires > Date.now()) return cached.catalog;
   const response = await fetch(base + "/models", {
     headers: { Accept: "application/json", ...(key ? { Authorization: "Bearer " + key } : {}) },
-    signal: AbortSignal.timeout(Math.min(10_000, timeout)),
+    signal: AbortSignal.timeout(Math.min(process.env.GHOST_HOSTED === "1" ? 35_000 : 10_000, timeout)),
     redirect: "error"
   });
   if (!response.ok) {
@@ -58,7 +62,7 @@ export async function askDuck(id, question, { timeout = 50_000, maxTokens } = {}
   if (Object.hasOwn(process.env, "GHOST_DUCK_LOCAL")) return askDuckLocal(model, question, timeout);
   const url = process.env.DUCKAPI_URL;
   const key = process.env.DUCKAPI_KEY;
-  if (!url) throw new AiProviderError("DuckAPI no está configurado en esta ejecución de escritorio.");
+  if (!url) throw new AiProviderError("DuckAPI no está configurado en esta instancia de Ghost Bot.");
   const base = apiBase(url);
   const started = Date.now();
   const selected = findModel(await getModels(base, key, timeout), model);

@@ -87,9 +87,22 @@ const providers = {
 };
 
 export function externalAiSettings(provider) {
-  return providers[provider];
+  const config = providers[provider];
+  if (!config || process.env.GHOST_HOSTED !== "1") return config;
+  const prefix = "GHOST_" + provider.toUpperCase();
+  const url = process.env[prefix + "_URL"];
+  if (!url) return config;
+  const model = process.env[prefix + "_MODEL"] || config.model;
+  return { url, model, key: process.env[prefix + "_KEY"] };
 }
 
-export function askConfiguredAi(question) {
-  return answerFromGeminiGuest(question);
+export function askConfiguredAi(question, options = {}) {
+  if (process.env.GHOST_HOSTED === "1" && process.env.GHOST_GEMINI_URL && process.env.GHOST_GEMINI_MODEL) {
+    return answerFromProxy({
+      url: process.env.GHOST_GEMINI_URL,
+      model: process.env.GHOST_GEMINI_MODEL,
+      key: process.env.GHOST_GEMINI_KEY
+    }, question, { timeout: 55_000, ...options });
+  }
+  return answerFromGeminiGuest(question, options);
 }

@@ -11,6 +11,7 @@ import { ffprobe, transcode } from "./ffmpeg.js";
 import { getVideoId, MAX_VIDEO_SIZE } from "./fare.js";
 import { fetchPublic, publicUrl } from "./publicMedia.js";
 import { readHttpText } from "./readHttpText.js";
+import { withYtDlpFile } from "./ytDlp.js";
 import { gimmeclipHost, resolveGimmeclip } from "./gimmeclip.js";
 
 const primary = "https://ytdownloader.tech";
@@ -134,7 +135,7 @@ async function downloadVideo(media, output, signal, limit) {
   return { file: compatible };
 }
 
-export async function withYoutubeVideo(source, useFile, { allowDocument = false } = {}) {
+export async function withYoutubeVideo(source, useFile, { allowDocument = false, title } = {}) {
   const id = getVideoId(source);
   if (!id) throw new Error("No encontré un enlace válido de YouTube.");
   const video = `https://www.youtube.com/watch?v=${id}`;
@@ -145,13 +146,34 @@ export async function withYoutubeVideo(source, useFile, { allowDocument = false 
     let prepared;
     let sizeError;
     for (const [provider, timeout] of [
-      [resolvePrimary, 55_000], [resolveBackup, 55_000], [resolveExport, 1_200_000]
+      [resolvePrimary, 55_000], [resolveBackup, 55_000],
+      ...(process.env.GHOST_HOSTED === "1" ? [] : [[resolveExport, 1_200_000]])
     ]) {
       try {
         const media = await provider(video, AbortSignal.timeout(timeout), limit);
         const playable = await downloadVideo(media, file, AbortSignal.timeout(allowDocument ? 1_200_000 : 100_000), limit);
         prepared = { ...playable, title: typeof media.title === "string" ? media.title : "YouTube" };
         break;
+      } catch (error) {
+        if (error instanceof YoutubeVideoSizeError) sizeError ||= error;
+        console.warn("[youtube video]", error.message);
+      }
+    }
+    if (!prepared && process.env.GHOST_HOSTED === "1") {
+      let sending = false;
+      try {
+        return await withYtDlpFile(video, "mp4", media => {
+          sending = true;
+          return useFile(media);
+        }, { limit, title });
+      } catch (error) {
+        if (sending) throw error;
+        console.warn("[youtube video] yt-dlp no entregó el archivo.");
+      }
+      try {
+        const media = await resolveExport(video, AbortSignal.timeout(1_200_000), limit);
+        const playable = await downloadVideo(media, file, AbortSignal.timeout(1_200_000), limit);
+        prepared = { ...playable, title: media.title || title || "YouTube" };
       } catch (error) {
         if (error instanceof YoutubeVideoSizeError) sizeError ||= error;
         console.warn("[youtube video]", error.message);

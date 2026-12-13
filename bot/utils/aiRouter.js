@@ -20,7 +20,7 @@ export function aiOrder(question) {
 }
 
 export function providerRequest(id, question, options = {}) {
-  if (id === "gemini") return askConfiguredAi(question);
+  if (id === "gemini") return askConfiguredAi(question, options);
   if (Object.hasOwn(duckModels, id)) return askDuck(id, question, options);
   const config = externalAiSettings(id);
   if (!config) throw new Error("unknown AI provider");
@@ -30,6 +30,9 @@ export function providerRequest(id, question, options = {}) {
 
 export function prepareAi(requested, question) {
   const order = requested === "ai" ? aiOrder(question) : [requested];
+  if (process.env.GHOST_HOSTED === "1") {
+    order.push(...["nemotron", "gpt"].filter(id => !order.includes(id)));
+  }
   return order.map(id => ({ id, ask: () => providerRequest(id, question) }));
 }
 
@@ -40,7 +43,7 @@ export async function askAi(candidates) {
     } catch (error) {
       const retry = error instanceof AiProviderError ? error.retry
         : error.rateLimited || ["AbortError", "TimeoutError", "TypeError"].includes(error.name);
-      if (!retry || index + 1 >= candidates.length) return { id: provider.id, error };
+      if ((!retry && process.env.GHOST_HOSTED !== "1") || index + 1 >= candidates.length) return { id: provider.id, error };
     }
   }
 }

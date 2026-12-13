@@ -39,6 +39,12 @@ async function executeAi(name, { args, message, sock, client, commandPrefix = ".
   }
 
   const provider = aiNames[result.id];
+  const switched = name !== "ai" && name !== result.id;
+  const model = result.answer?.model;
+  const actualModel = process.env.GHOST_HOSTED === "1" && typeof model === "string" &&
+    /^[a-zA-Z0-9:._/-]{1,140}$/.test(model) && model !== "auto" ? model : null;
+  const providerLabel = actualModel && result.id === "claude" ? `Claude · ${actualModel}` : provider;
+  const fallbackNote = switched ? ` (${aiNames[name]} no respondió)` : "";
   if (result.error) {
     const error = result.error;
     const failure = error instanceof AiProviderError ? error.message : error.rateLimited
@@ -55,7 +61,7 @@ async function executeAi(name, { args, message, sock, client, commandPrefix = ".
   for (let start = 0; start < Math.min(characters.length, limit); start += 3000) {
     const part = characters.slice(start, Math.min(start + 3000, limit)).join("");
     const truncated = characters.length > limit && start + 3000 >= limit ? "\n\nRespuesta recortada." : "";
-    const output = `✦ ${provider}\n\n${part}${truncated}`;
+    const output = `✦ ${providerLabel}${fallbackNote}\n\n${part}${truncated}`;
     if (start > 0 || !await finishLoading(output)) await message.reply(output);
   }
 

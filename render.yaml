@@ -1,0 +1,24 @@
+services:
+  - name: ghost-bot-whatsapp
+    type: web
+    runtime: docker
+    branch: render
+    region: oregon
+    plan: starter
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    disk:
+      name: ghost-bot-data
+      mountPath: /app/bot/data
+      sizeGB: 1
+    envVars:
+      - key: GHOST_PANEL_PASSWORD
+        generateValue: true
+      - key: DUCKAPI_URL
+        value: https://omniai-glass-duck.onrender.com
+      - key: DUCKAPI_KEY
+        fromService:
+          name: omniai-glass-duck
+          type: web
+          envVarKey: DUCKAI_API_KEY

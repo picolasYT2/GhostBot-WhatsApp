@@ -116,3 +116,17 @@ El contenedor opcional en `deploy/duckapi` se puede usar con instalaciones Node 
 - `.bots` permite a los administradores listar la cuenta oficial y los subbots vinculados que están en el grupo, junto con otros bots detectados por sus respuestas recientes. Envía a estos últimos un aviso privado para que se vinculen por `.code`. Envía como máximo un aviso por cuenta y grupo cada 24 horas.
 - `.as <enlace de TikTok>` crea el sticker desde un video público de hasta una hora. Acepta enlaces completos y cortos de TikTok de hasta 24 MiB.
 - Las solicitudes de stickers con audio entran en una cola automática y muestran su avance en un mensaje que se va editando.
+
+## Ghost Bot en Render
+
+La rama `render` usa el motor de Ghost Bot con Docker, Node 24, FFmpeg, WebP y yt-dlp. El Blueprint crea un servicio **Starter** con un disco de 1 GB en `/app/bot/data` para guardar la sesión principal, los subbots y los datos de los comandos. Render aplica automáticamente los cambios publicados en esa rama.
+
+1. En Render, creá un Blueprint con este repositorio y la rama `render`.
+2. Abrí la URL HTTPS del servicio. El usuario es `admin` y la contraseña es el valor generado de `GHOST_PANEL_PASSWORD` en **Environment**.
+3. En WhatsApp, entrá a **Dispositivos vinculados → Vincular un dispositivo** y escaneá el QR del panel. Probá `.ping`, `.ai`, `.play`, `.ytmp3` y `.code` en privado. Podés configurar `OWNER_NUMBER` con el número internacional sin el signo +.
+
+`/health` responde antes de que se vincule WhatsApp. El panel, el QR y los demás endpoints requieren la contraseña. El QR de la cuenta principal se muestra en el panel y se elimina al conectarse. Los subbots se cargan desde el disco cuando vuelve la conexión principal.
+
+El bot usa sus proveedores actuales de IA y el servicio DuckAPI existente. En el workspace de Picolas, Render vincula la credencial de ese servicio al sincronizar el Blueprint. Los modelos invitados pueden limitar las solicitudes o cambiar. Cuando un proveedor de un comando de IA falla, Render permite que el bot intente Nemotron o ChatGPT e indique el proveedor que respondió. `DUCKAPI_URL` admite otro servidor compatible y `DUCKAPI_KEY` es opcional si ese servidor requiere autenticación. Un operador puede indicar otro endpoint OpenAI-compatible con `GHOST_GEMINI_URL` y `GHOST_GEMINI_MODEL`, o usar las variables equivalentes con prefijos `GHOST_GPT`, `GHOST_DEEPSEEK` y `GHOST_NEMOTRON`. El sufijo opcional `_KEY` se configura únicamente cuando el endpoint lo requiere.
+
+El bot conserva los proveedores de descargas del motor Android y prueba yt-dlp como alternativa para MP4 y MP3 en Render. Los archivos se preparan en una carpeta temporal y se eliminan después del envío. Si un proveedor de descargas requiere una autorización válida para VidsSave, podés configurarla en `GHOST_VIDSSAVE_AUTH`.
